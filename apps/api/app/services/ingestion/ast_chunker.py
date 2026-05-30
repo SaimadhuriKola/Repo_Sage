@@ -6,8 +6,8 @@ using tree-sitter, with automatic chunk merging and size enforcement.
 """
 
 from dataclasses import dataclass
-from enum import Literal
-from typing import Optional
+from typing import Literal,Optional
+
 
 from intervaltree import IntervalTree
 from pydantic import BaseModel, Field
