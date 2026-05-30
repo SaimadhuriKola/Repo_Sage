@@ -1,6 +1,8 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from .routers import chat, repos
+
 app = FastAPI(
     title="RepoSage API",
     description="Multi-tenant backend for indexing and querying GitHub repositories",
@@ -14,6 +16,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Include routers
+app.include_router(repos.router)
+app.include_router(chat.router)
 
 
 @app.get("/health")
@@ -30,5 +36,6 @@ async def root() -> dict:
             "health": "/health",
             "docs": "/docs",
             "openapi": "/openapi.json",
+            "repos": "/repos",
         },
     }
