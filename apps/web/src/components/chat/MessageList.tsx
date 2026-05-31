@@ -40,36 +40,39 @@ const extractCitations = (text: string): Array<{ pattern: string; citation: Cita
 const renderContentWithCitations = (
   text: string,
   onCitationClick: (citation: Citation) => void
-) => {
+): string => {
   const citations = extractCitations(text);
-
   if (citations.length === 0) {
     return text;
   }
+  return text;
+};
+
+const renderCitationChips = (
+  text: string,
+  onCitationClick: (citation: Citation) => void
+): JSX.Element[] => {
+  const citations = extractCitations(text);
+  if (citations.length === 0) {
+    return [];
+  }
 
   let lastIndex = 0;
-  const parts: (string | JSX.Element)[] = [];
+  const parts: JSX.Element[] = [];
 
   citations.forEach(({ pattern, citation }) => {
     const index = text.indexOf(pattern, lastIndex);
-    if (index > lastIndex) {
-      parts.push(text.substring(lastIndex, index));
+    if (index >= lastIndex) {
+      parts.push(
+        <CitationChip
+          key={`${citation.chunk_id}-${parts.length}`}
+          citation={citation}
+          onClick={() => onCitationClick(citation)}
+        />
+      );
+      lastIndex = index + pattern.length;
     }
-
-    parts.push(
-      <CitationChip
-        key={`${citation.chunk_id}-${parts.length}`}
-        citation={citation}
-        onClick={() => onCitationClick(citation)}
-      />
-    );
-
-    lastIndex = index + pattern.length;
   });
-
-  if (lastIndex < text.length) {
-    parts.push(text.substring(lastIndex));
-  }
 
   return parts;
 };
@@ -212,6 +215,13 @@ export function MessageList({
               >
                 {renderContentWithCitations(message.content, onCitationClick)}
               </ReactMarkdown>
+
+              {/* Citation Chips */}
+              {renderCitationChips(message.content, onCitationClick).length > 0 && (
+                <div className="flex flex-wrap gap-2 mt-3">
+                  {renderCitationChips(message.content, onCitationClick)}
+                </div>
+              )}
 
               {/* Metadata */}
               {(message.confidence || message.langfuse_trace_url) && (

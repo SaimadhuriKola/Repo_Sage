@@ -38,12 +38,14 @@
 "clsx": "^2.1.1",
 "tailwind-merge": "^2.5.4",
 "axios": "^1.7.7",
+"@dagrejs/dagre": "^1.1.2",
 "@reposage/shared": "workspace:*"
 },
 "devDependencies": {
 "@types/react": "^18.3.12",
 "@types/react-dom": "^18.3.1",
 "@types/react-syntax-highlighter": "^15.5.13",
+"@types/dagre": "^0.7.54",
 "@typescript-eslint/eslint-plugin": "^8.12.2",
 "@typescript-eslint/parser": "^8.12.2",
 "@vitejs/plugin-react": "^4.3.3",

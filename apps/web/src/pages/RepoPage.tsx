@@ -1,112 +1,349 @@
-import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Plus, MessageSquare } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { useParams } from 'react-router-dom';
+import { Loader2, AlertCircle } from 'lucide-react';
+import { ChatPage } from './ChatPage';
+import { DependencyGraph } from '@/components/graph/DependencyGraph';
 import { Button } from '@/components/ui/button';
-import { useState } from 'react';
 
-interface Conversation {
+type TabId = 'chat' | 'graph' | 'evals';
+
+interface EvalRun {
   id: string;
-  title: string;
-  createdAt: string;
-  messageCount: number;
+  date: string;
+  model_config: string;
+  faithfulness: number;
+  citation_precision: number;
+  citation_recall: number;
+  latency_ms: number;
+  cost_cents: number;
 }
 
-export function RepoPage() {
-  const { repoId } = useParams<{ repoId: string }>();
-  const navigate = useNavigate();
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [isCreating, setIsCreating] = useState(false);
+interface FileDetail {
+  filePath: string;
+  language: string;
+  lineCount: number;
+  chunkCount: number;
+}
 
-  const handleCreateConversation = async () => {
-    setIsCreating(true);
-    try {
-      const response = await fetch(`/api/repos/${repoId}/conversations`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ title: 'New Conversation' }),
-      });
+const tabs: Array<{ id: TabId; label: string }> = [
+  { id: 'chat', label: 'Chat' },
+  { id: 'graph', label: 'Graph' },
+  { id: 'evals', label: 'Evaluations' },
+];
 
-      if (!response.ok) {
-        throw new Error('Failed to create conversation');
+function RepoPage(): React.ReactElement {
+  const { repoId, conversationId } = useParams<{
+    repoId: string;
+    conversationId: string;
+  }>();
+  const [activeTab, setActiveTab] = useState<TabId>('chat');
+  const [selectedFile, setSelectedFile] = useState<FileDetail | null>(null);
+  const [evalRuns, setEvalRuns] = useState<EvalRun[]>([]);
+  const [isLoadingEvals, setIsLoadingEvals] = useState(false);
+  const [evalError, setEvalError] = useState<string | null>(null);
+
+  // Fetch evaluations when evals tab is opened
+  useEffect(() => {
+    if (activeTab !== 'evals' || !repoId) return;
+
+    const fetchEvals = async (): Promise<void> => {
+      try {
+        setIsLoadingEvals(true);
+        setEvalError(null);
+        const response = await fetch(`/api/repos/${repoId}/evals`);
+
+        if (!response.ok) {
+          throw new Error('Failed to fetch evaluations');
+        }
+
+        const data: EvalRun[] = await response.json();
+        setEvalRuns(data);
+      } catch (err) {
+        setEvalError(
+          err instanceof Error ? err.message : 'Failed to load evaluations'
+        );
+      } finally {
+        setIsLoadingEvals(false);
       }
+    };
 
-      const newConversation = await response.json();
-      navigate(`/repos/${repoId}/chat/${newConversation.id}`);
-    } catch (error) {
-      console.error('Error creating conversation:', error);
-    } finally {
-      setIsCreating(false);
-    }
-  };
+    fetchEvals();
+  }, [activeTab, repoId]);
+
+  if (!repoId) {
+    return (
+      <div className="h-full bg-[#0a0a0a] flex items-center justify-center">
+        <p className="text-gray-400">Invalid repository ID</p>
+      </div>
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] p-8">
-      <div className="max-w-4xl mx-auto">
-        {/* Header with Back Button */}
-        <div className="flex items-center gap-4 mb-8">
-          <button
-            onClick={() => navigate('/dashboard')}
-            className="p-2 hover:bg-[#222] rounded-lg transition-colors duration-150"
-          >
-            <ArrowLeft className="w-5 h-5 text-gray-400" />
-          </button>
-          <h1 className="text-3xl font-bold text-white">Repository: {repoId}</h1>
-        </div>
+    <div className="h-full bg-[#0a0a0a] flex flex-col">
+      {/* Top Navigation */}
+      <div className="h-16 bg-[#111] border-b border-[#222] flex items-center px-6">
+        <h1 className="text-lg font-semibold text-white mr-8">{repoId}</h1>
 
-        {/* Actions */}
-        <div className="mb-8">
-          <Button
-            onClick={handleCreateConversation}
-            disabled={isCreating}
-            className="bg-purple-600 hover:bg-purple-700 text-white transition-colors duration-150"
-          >
-            <Plus className="w-5 h-5 mr-2" />
-            {isCreating ? 'Creating...' : 'New Conversation'}
-          </Button>
+        {/* Tab Navigation */}
+        <div className="flex gap-1">
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+                activeTab === tab.id
+                  ? 'bg-purple-600 text-white'
+                  : 'text-gray-400 hover:text-white hover:bg-[#1a1a1a]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
+      </div>
 
-        {/* Conversations List */}
-        <div className="space-y-4">
-          {conversations.length === 0 ? (
-            <div className="text-center py-12">
-              <MessageSquare className="w-12 h-12 text-gray-600 mx-auto mb-4" />
-              <h2 className="text-lg font-semibold text-gray-400 mb-2">
-                No conversations yet
-              </h2>
-              <p className="text-gray-500 mb-6">
-                Start a new conversation to ask questions about this repository.
-              </p>
-              <Button
-                onClick={handleCreateConversation}
-                disabled={isCreating}
-                className="bg-purple-600 hover:bg-purple-700 text-white transition-colors duration-150"
-              >
-                <Plus className="w-5 h-5 mr-2" />
-                Start Conversation
-              </Button>
+      {/* Content Area */}
+      <div className="flex-1 overflow-hidden">
+        {/* Chat Tab */}
+        {activeTab === 'chat' && (
+          <ChatPage />
+        )}
+
+        {/* Graph Tab */}
+        {activeTab === 'graph' && (
+          <div className="flex h-full">
+            {/* Graph Component */}
+            <div className="flex-1 overflow-hidden">
+              <DependencyGraph
+                repoId={repoId}
+                onNodeClick={(filePath) => {
+                  setSelectedFile({
+                    filePath,
+                    language: filePath.split('.').pop() || 'unknown',
+                    lineCount: 0,
+                    chunkCount: 0,
+                  });
+                }}
+              />
             </div>
-          ) : (
-            conversations.map((conversation) => (
-              <button
-                key={conversation.id}
-                onClick={() =>
-                  navigate(`/repos/${repoId}/chat/${conversation.id}`)
-                }
-                className="w-full bg-[#111] border border-[#222] rounded-lg p-4 hover:border-purple-500 transition-colors duration-150 text-left"
-              >
-                <h3 className="font-semibold text-white mb-1">
-                  {conversation.title}
-                </h3>
+
+            {/* File Detail Panel */}
+            {selectedFile && (
+              <div className="w-80 border-l border-[#222] bg-[#0a0a0a] flex flex-col">
+                {/* Panel Header */}
+                <div className="h-16 border-b border-[#222] px-6 py-4 flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-white truncate">
+                    {selectedFile.filePath.split('/').pop()}
+                  </h3>
+                  <button
+                    onClick={() => setSelectedFile(null)}
+                    className="text-gray-400 hover:text-white"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                {/* Panel Content */}
+                <div className="flex-1 overflow-y-auto p-6 space-y-4">
+                  <div>
+                    <p className="text-xs text-gray-500 mb-1">Full Path</p>
+                    <p className="text-sm text-gray-300 break-all font-mono">
+                      {selectedFile.filePath}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="bg-[#111] border border-[#333] rounded-lg p-3">
+                      <p className="text-xs text-gray-500 mb-1">Language</p>
+                      <p className="text-sm font-semibold text-white capitalize">
+                        {selectedFile.language}
+                      </p>
+                    </div>
+                    <div className="bg-[#111] border border-[#333] rounded-lg p-3">
+                      <p className="text-xs text-gray-500 mb-1">Chunks</p>
+                      <p className="text-sm font-semibold text-white">
+                        {selectedFile.chunkCount}
+                      </p>
+                    </div>
+                  </div>
+
+                  <Button className="w-full">View in Chat</Button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Evals Tab */}
+        {activeTab === 'evals' && (
+          <div className="p-6 overflow-auto">
+            {isLoadingEvals ? (
+              <div className="flex items-center justify-center py-12">
+                <div className="text-center">
+                  <Loader2 className="mx-auto mb-3 text-purple-600 animate-spin" size={32} />
+                  <p className="text-gray-400">Loading evaluations...</p>
+                </div>
+              </div>
+            ) : evalError ? (
+              <div className="bg-red-950/30 border border-red-800 rounded-lg p-4 max-w-lg">
+                <div className="flex items-start gap-3">
+                  <AlertCircle className="text-red-500 mt-0.5 flex-shrink-0" size={18} />
+                  <div>
+                    <p className="text-sm font-medium text-red-400">Error</p>
+                    <p className="text-xs text-red-300 mt-1">{evalError}</p>
+                  </div>
+                </div>
+              </div>
+            ) : evalRuns.length === 0 ? (
+              <div className="text-center py-12">
+                <p className="text-gray-400 mb-2">No evaluations found</p>
                 <p className="text-sm text-gray-500">
-                  {conversation.messageCount} messages ·{' '}
-                  {new Date(conversation.createdAt).toLocaleDateString()}
+                  Run benchmarks to see evaluation results
                 </p>
-              </button>
-            ))
-          )}
-        </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <h3 className="text-lg font-semibold text-white mb-4">
+                  Evaluation Runs
+                </h3>
+
+                {/* Table */}
+                <div className="overflow-x-auto rounded-lg border border-[#333]">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="bg-[#111] border-b border-[#333]">
+                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-400">
+                          Date
+                        </th>
+                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-400">
+                          Model Config
+                        </th>
+                        <th className="px-4 py-3 text-center text-xs font-semibold text-gray-400">
+                          Faithfulness
+                        </th>
+                        <th className="px-4 py-3 text-center text-xs font-semibold text-gray-400">
+                          Citation P
+                        </th>
+                        <th className="px-4 py-3 text-center text-xs font-semibold text-gray-400">
+                          Citation R
+                        </th>
+                        <th className="px-4 py-3 text-center text-xs font-semibold text-gray-400">
+                          Latency (ms)
+                        </th>
+                        <th className="px-4 py-3 text-center text-xs font-semibold text-gray-400">
+                          Cost (¢)
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {evalRuns.map((run, idx) => (
+                        <tr
+                          key={run.id}
+                          className={`border-b border-[#333] hover:bg-[#111] transition-colors ${
+                            idx % 2 === 0 ? '' : 'bg-[#0a0a0a]/50'
+                          }`}
+                        >
+                          <td className="px-4 py-3 text-gray-300 whitespace-nowrap">
+                            {new Date(run.date).toLocaleDateString()}
+                          </td>
+                          <td className="px-4 py-3 text-gray-300 font-mono text-xs truncate max-w-xs">
+                            {run.model_config}
+                          </td>
+                          <td className="px-4 py-3 text-center">
+                            <ScoreChip score={run.faithfulness} />
+                          </td>
+                          <td className="px-4 py-3 text-center">
+                            <ScoreChip score={run.citation_precision} />
+                          </td>
+                          <td className="px-4 py-3 text-center">
+                            <ScoreChip score={run.citation_recall} />
+                          </td>
+                          <td className="px-4 py-3 text-center text-gray-400">
+                            {run.latency_ms.toLocaleString()}
+                          </td>
+                          <td className="px-4 py-3 text-center text-gray-400">
+                            {(run.cost_cents / 100).toFixed(2)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Summary Stats */}
+                {evalRuns.length > 0 && (
+                  <div className="mt-8 grid grid-cols-2 md:grid-cols-5 gap-4 pt-4 border-t border-[#333]">
+                    <div className="bg-[#111] border border-[#333] rounded-lg p-4">
+                      <p className="text-xs text-gray-500 mb-1">Avg Faithfulness</p>
+                      <p className="text-lg font-semibold text-white">
+                        {(
+                          evalRuns.reduce((sum, r) => sum + r.faithfulness, 0) /
+                          evalRuns.length
+                        ).toFixed(3)}
+                      </p>
+                    </div>
+                    <div className="bg-[#111] border border-[#333] rounded-lg p-4">
+                      <p className="text-xs text-gray-500 mb-1">Avg Citation P</p>
+                      <p className="text-lg font-semibold text-white">
+                        {(
+                          evalRuns.reduce((sum, r) => sum + r.citation_precision, 0) /
+                          evalRuns.length
+                        ).toFixed(3)}
+                      </p>
+                    </div>
+                    <div className="bg-[#111] border border-[#333] rounded-lg p-4">
+                      <p className="text-xs text-gray-500 mb-1">Avg Citation R</p>
+                      <p className="text-lg font-semibold text-white">
+                        {(
+                          evalRuns.reduce((sum, r) => sum + r.citation_recall, 0) /
+                          evalRuns.length
+                        ).toFixed(3)}
+                      </p>
+                    </div>
+                    <div className="bg-[#111] border border-[#333] rounded-lg p-4">
+                      <p className="text-xs text-gray-500 mb-1">Avg Latency</p>
+                      <p className="text-lg font-semibold text-white">
+                        {(
+                          evalRuns.reduce((sum, r) => sum + r.latency_ms, 0) /
+                          evalRuns.length
+                        ).toFixed(0)}
+                        ms
+                      </p>
+                    </div>
+                    <div className="bg-[#111] border border-[#333] rounded-lg p-4">
+                      <p className="text-xs text-gray-500 mb-1">Total Cost</p>
+                      <p className="text-lg font-semibold text-white">
+                        ${(
+                          evalRuns.reduce((sum, r) => sum + r.cost_cents, 0) / 100
+                        ).toFixed(2)}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
 }
+
+// Helper component for score display
+function ScoreChip({ score }: { score: number }): React.ReactElement {
+  const getColor = (s: number): string => {
+    if (s >= 0.8) return 'bg-green-950/30 text-green-400';
+    if (s >= 0.6) return 'bg-yellow-950/30 text-yellow-400';
+    return 'bg-red-950/30 text-red-400';
+  };
+
+  return (
+    <span
+      className={`px-2 py-1 rounded text-xs font-semibold ${getColor(score)}`}
+    >
+      {score.toFixed(3)}
+    </span>
+  );
+}
+
+export { RepoPage };
