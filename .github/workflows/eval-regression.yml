@@ -1,0 +1,298 @@
+name: Evaluation Regression Tests
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  schedule:
+    # Run daily at 2 AM UTC
+    - cron: "0 2 * * *"
+
+jobs:
+  eval-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: ${{ secrets.POSTGRES_DB }}
+          POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install ragas rich pyyaml pydantic
+          pip install -e apps/api
+
+      - name: Set up environment
+        run: |
+          echo "POSTGRES_HOST=localhost" >> $GITHUB_ENV
+          echo "POSTGRES_PORT=5432" >> $GITHUB_ENV
+          echo "POSTGRES_DB=${{ secrets.POSTGRES_DB }}" >> $GITHUB_ENV
+          echo "POSTGRES_USER=${{ secrets.POSTGRES_USER }}" >> $GITHUB_ENV
+          echo "POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}" >> $GITHUB_ENV
+          echo "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" >> $GITHUB_ENV
+          echo "SUPABASE_KEY=${{ secrets.SUPABASE_KEY }}" >> $GITHUB_ENV
+          echo "GROQ_API_KEY=${{ secrets.GROQ_API_KEY }}" >> $GITHUB_ENV
+
+      - name: Wait for PostgreSQL
+        run: |
+          python -c "
+          import psycopg2
+          import time
+          for i in range(30):
+              try:
+                  conn = psycopg2.connect(
+                      host='localhost',
+                      user='${{ secrets.POSTGRES_USER }}',
+                      password='${{ secrets.POSTGRES_PASSWORD }}',
+                      database='${{ secrets.POSTGRES_DB }}'
+                  )
+                  conn.close()
+                  print('PostgreSQL is ready')
+                  break
+              except:
+                  time.sleep(1)
+          "
+
+      - name: Run quick evaluation suite
+        id: eval
+        run: |
+          python evals/run.py --repo fastapi --suite quick --output results/
+
+      - name: Get previous run baseline
+        id: baseline
+        if: github.event_name == 'push'
+        run: |
+          python -c "
+          import sys
+          sys.path.insert(0, 'apps/api')
+          from app.core.settings import get_settings
+          from supabase import create_client
+          import json
+          
+          settings = get_settings()
+          client = create_client(settings.supabase_url, settings.supabase_key)
+          
+          # Get latest eval for this repo
+          response = client.table('evals').select('*').eq('repo', 'fastapi').order('created_at', desc=True).limit(2).execute()
+          
+          if response.data and len(response.data) > 1:
+              prev_eval = response.data[1]['results']
+              baseline = prev_eval.get('full', {}).get('avg_faithfulness', 0)
+              print(f'::set-output name=baseline_faithfulness::{baseline}')
+          else:
+              print('::set-output name=baseline_faithfulness::0.0')
+          " || echo "::set-output name=baseline_faithfulness::0.0"
+
+      - name: Check regression
+        id: regression_check
+        run: |
+          python -c "
+          import json
+          from pathlib import Path
+          
+          # Find latest detailed results
+          results_dir = Path('results')
+          latest_file = max(results_dir.glob('*_detailed.json'), key=lambda p: p.stat().st_mtime)
+          
+          with open(latest_file) as f:
+              results = json.load(f)
+          
+          # Get full config results
+          full_results = [r for r in results if r['config_name'] == 'full']
+          if full_results:
+              avg_faithfulness = sum(r['faithfulness'] or 0 for r in full_results) / len(full_results)
+              print(f'Current faithfulness: {avg_faithfulness:.3f}')
+              print(f'::set-output name=current_faithfulness::{avg_faithfulness}')
+          else:
+              print('::set-output name=current_faithfulness::0.0')
+          "
+
+      - name: Fail if regression detected
+        if: |
+          steps.baseline.outputs.baseline_faithfulness != '' &&
+          steps.regression_check.outputs.current_faithfulness != ''
+        run: |
+          python -c "
+          import sys
+          baseline = float('${{ steps.baseline.outputs.baseline_faithfulness }}' or 0)
+          current = float('${{ steps.regression_check.outputs.current_faithfulness }}' or 0)
+          threshold = 0.05
+          
+          print(f'Baseline faithfulness: {baseline:.3f}')
+          print(f'Current faithfulness: {current:.3f}')
+          print(f'Regression threshold: {threshold:.3f}')
+          
+          if baseline > 0 and current < baseline - threshold:
+              print(f'❌ REGRESSION DETECTED: Drop of {baseline - current:.3f}')
+              sys.exit(1)
+          else:
+              print(f'✓ No regression detected')
+          "
+
+      - name: Generate comment data
+        if: always()
+        id: comment_data
+        run: |
+          python -c "
+          import json
+          from pathlib import Path
+          
+          results_dir = Path('results')
+          latest_file = max(results_dir.glob('*_summary.csv'), key=lambda p: p.stat().st_mtime, default=None)
+          
+          if latest_file:
+              import csv
+              rows = []
+              with open(latest_file) as f:
+                  reader = csv.DictReader(f)
+                  rows = list(reader)
+              
+              comment = '## 📊 RepoSage Evaluation Results\n\n'
+              comment += '| Config | Faithfulness | Citation Prec. | Citation Rec. | Latency (ms) | Cost/Q |\n'
+              comment += '|--------|--------------|----------------|---------------|--------------|--------|\n'
+              
+              for row in rows:
+                  config = row.get('config', 'N/A')
+                  faith = float(row.get('avg_faithfulness', 0))
+                  cite_p = float(row.get('avg_citation_precision', 0))
+                  cite_r = float(row.get('avg_citation_recall', 0))
+                  latency = float(row.get('avg_latency_ms', 0))
+                  cost = float(row.get('avg_cost_usd', 0))
+                  
+                  comment += f'| {config} | {faith:.3f} | {cite_p:.3f} | {cite_r:.3f} | {latency:.1f} | \${cost:.4f} |\n'
+              
+              with open('COMMENT.txt', 'w') as f:
+                  f.write(comment)
+              
+              print('COMMENT_GENERATED=true')
+          " >> $GITHUB_OUTPUT
+
+      - name: Post results as comment
+        if: github.event_name == 'pull_request' && steps.comment_data.outputs.COMMENT_GENERATED == 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const comment = fs.readFileSync('COMMENT.txt', 'utf8');
+            
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: comment
+            });
+
+      - name: Upload results artifact
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: eval-results-${{ github.run_id }}
+          path: results/
+          retention-days: 30
+
+  # Nightly deep evaluation (full suite, all configs)
+  eval-deep:
+    runs-on: ubuntu-latest
+    if: github.event.schedule == '0 2 * * *'
+    timeout-minutes: 120
+
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: ${{ secrets.POSTGRES_DB }}
+          POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install ragas rich pyyaml pydantic
+          pip install -e apps/api
+
+      - name: Set up environment
+        run: |
+          echo "POSTGRES_HOST=localhost" >> $GITHUB_ENV
+          echo "POSTGRES_PORT=5432" >> $GITHUB_ENV
+          echo "POSTGRES_DB=${{ secrets.POSTGRES_DB }}" >> $GITHUB_ENV
+          echo "POSTGRES_USER=${{ secrets.POSTGRES_USER }}" >> $GITHUB_ENV
+          echo "POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}" >> $GITHUB_ENV
+          echo "SUPABASE_URL=${{ secrets.SUPABASE_URL }}" >> $GITHUB_ENV
+          echo "SUPABASE_KEY=${{ secrets.SUPABASE_KEY }}" >> $GITHUB_ENV
+          echo "GROQ_API_KEY=${{ secrets.GROQ_API_KEY }}" >> $GITHUB_ENV
+
+      - name: Wait for PostgreSQL
+        run: |
+          python -c "
+          import psycopg2
+          import time
+          for i in range(30):
+              try:
+                  conn = psycopg2.connect(
+                      host='localhost',
+                      user='${{ secrets.POSTGRES_USER }}',
+                      password='${{ secrets.POSTGRES_PASSWORD }}',
+                      database='${{ secrets.POSTGRES_DB }}'
+                  )
+                  conn.close()
+                  print('PostgreSQL is ready')
+                  break
+              except:
+                  time.sleep(1)
+          "
+
+      - name: Run full evaluation suite
+        run: |
+          python evals/run.py --repo fastapi --suite full --output results/
+
+      - name: Upload results artifact
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: eval-results-deep-${{ github.run_id }}
+          path: results/
+          retention-days: 90

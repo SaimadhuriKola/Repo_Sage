@@ -16,13 +16,16 @@ class Settings(BaseSettings):
     api_title: str = "RepoSage API"
     api_version: str = "0.1.0"
     debug: bool = False
+    environment: str = "development"  # development, staging, production
 
     # Supabase
     supabase_url: str
     supabase_key: str
+    supabase_service_key: Optional[str] = None
 
     # Google APIs
     google_api_key: str
+    gemini_api_key: Optional[str] = None
 
     # Groq
     groq_api_key: str
@@ -34,9 +37,21 @@ class Settings(BaseSettings):
 
     # Database
     database_url: Optional[str] = None
+    postgres_host: Optional[str] = None
+    postgres_port: Optional[int] = 5432
+    postgres_db: Optional[str] = None
+    postgres_user: Optional[str] = None
+    postgres_password: Optional[str] = None
 
     # JWT
     jwt_secret: Optional[str] = None
+
+    # Rate Limiting (Upstash Redis)
+    upstash_redis_url: Optional[str] = None
+    upstash_redis_token: Optional[str] = None
+
+    # Monitoring & Error Tracking (Sentry)
+    sentry_dsn: Optional[str] = None
 
     class Config:
         env_file = ".env"

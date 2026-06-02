@@ -1,13 +1,28 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from .middleware import (
+    ErrorHandlerMiddleware,
+    RateLimitMiddleware,
+    RequestLoggingMiddleware,
+    init_rate_limiter,
+)
 from .routers import chat, repos
+
+# Initialize rate limiter
+init_rate_limiter()
 
 app = FastAPI(
     title="RepoSage API",
     description="Multi-tenant backend for indexing and querying GitHub repositories",
     version="0.1.0",
 )
+
+# Add middleware (order matters: inner middleware runs last)
+# Error handler should be outermost
+app.add_middleware(ErrorHandlerMiddleware)
+app.add_middleware(RequestLoggingMiddleware)
+app.add_middleware(RateLimitMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
