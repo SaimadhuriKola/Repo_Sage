@@ -8,8 +8,8 @@ from .ast_chunker import (
 )
 from .embedder import (
     EmbeddingConfig,
-    embed_chunks,
     clear_embedding_cache,
+    embed_chunks,
 )
 from .repo_walker import (
     FileInfo,

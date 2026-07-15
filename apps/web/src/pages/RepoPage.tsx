@@ -32,7 +32,7 @@ const tabs: Array<{ id: TabId; label: string }> = [
 ];
 
 function RepoPage(): React.ReactElement {
-  const { repoId, conversationId } = useParams<{
+  const { repoId } = useParams<{
     repoId: string;
     conversationId: string;
   }>();

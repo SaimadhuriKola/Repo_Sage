@@ -13,7 +13,7 @@ interface MessageListProps {
 }
 
 const extractCitations = (text: string): Array<{ pattern: string; citation: Citation }> => {
-  const citationRegex = /\[([^\[\]]+\.(?:py|ts|tsx|js|jsx|java|go|rb|rs))[:\s]+(\d+)(?:-(\d+))?\]/g;
+  const citationRegex = /\[([^[\]]+\.(?:py|ts|tsx|js|jsx|java|go|rb|rs))[:\s]+(\d+)(?:-(\d+))?\]/g;
   const citations: Array<{ pattern: string; citation: Citation }> = [];
 
   let match;
@@ -39,7 +39,7 @@ const extractCitations = (text: string): Array<{ pattern: string; citation: Cita
 
 const renderContentWithCitations = (
   text: string,
-  onCitationClick: (citation: Citation) => void
+  _onCitationClick: (citation: Citation) => void
 ): string => {
   const citations = extractCitations(text);
   if (citations.length === 0) {
@@ -79,7 +79,7 @@ const renderCitationChips = (
 
 export function MessageList({
   repoId,
-  conversationId,
+  conversationId: _conversationId,
   onCitationClick,
 }: MessageListProps) {
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -128,7 +128,7 @@ export function MessageList({
             <div className="max-w-4xl bg-[#222] rounded-lg px-6 py-4 border border-[#333] text-gray-100">
               <ReactMarkdown
                 components={{
-                  code({ inline, className, children, ...props }: any) {
+                  code({ inline, className, children }: any) {
                     const match = /language-(\w+)/.exec(className || '');
                     const language = match ? match[1] : 'text';
                     const code = String(children).replace(/\n$/, '');
@@ -257,7 +257,7 @@ export function MessageList({
             <div className="max-w-4xl bg-[#222] rounded-lg px-6 py-4 border border-[#333] text-gray-100">
               <ReactMarkdown
                 components={{
-                  code({ inline, className, children, ...props }: any) {
+                  code({ inline, className, children }: any) {
                     const match = /language-(\w+)/.exec(className || '');
                     const language = match ? match[1] : 'text';
                     const code = String(children).replace(/\n$/, '');

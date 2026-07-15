@@ -27,20 +27,6 @@ interface RepoCardProps {
   onDelete?: (repoId: string) => Promise<void>;
 }
 
-const LANGUAGE_COLORS: Record<string, string> = {
-  python: '#3776ab',
-  typescript: '#3178c6',
-  javascript: '#f7df1e',
-  go: '#00add8',
-  rust: '#dea584',
-  java: '#f89820',
-  cpp: '#00599c',
-  csharp: '#239120',
-  php: '#777bb4',
-  ruby: '#cc342d',
-  other: '#888888',
-};
-
 function RepoCard({
   repoId,
   name,

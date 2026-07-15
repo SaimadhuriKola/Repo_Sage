@@ -6,7 +6,6 @@ using Personalized PageRank, and enables graph-based retrieval expansion.
 """
 
 from collections import deque
-from typing import Optional
 
 import networkx as nx
 import psycopg2
@@ -74,7 +73,7 @@ async def build_graph(
             graph.add_edge(source, target, weight=weight, edge_type=edge_type)
 
     except Exception as e:
-        raise RuntimeError(f"Failed to build graph: {str(e)}")
+        raise RuntimeError(f"Failed to build graph: {str(e)}") from e
     finally:
         cur.close()
 
@@ -120,8 +119,7 @@ def compute_pagerank(
 
             if score_range > 0:
                 normalized_scores = {
-                    node: (score - min_score) / score_range
-                    for node, score in scores.items()
+                    node: (score - min_score) / score_range for node, score in scores.items()
                 }
             else:
                 # All scores are equal, set to 0.5
@@ -166,10 +164,7 @@ async def update_chunk_importance(
 
         # Prepare batch values for update
         # Format: (file_path, importance_score, repo_id)
-        values = [
-            (file_path, score, repo_id)
-            for file_path, score in pagerank_scores.items()
-        ]
+        values = [(file_path, score, repo_id) for file_path, score in pagerank_scores.items()]
 
         if not values:
             return 0
@@ -191,7 +186,7 @@ async def update_chunk_importance(
 
     except Exception as e:
         db_conn.rollback()
-        raise RuntimeError(f"Failed to update chunk importance: {str(e)}")
+        raise RuntimeError(f"Failed to update chunk importance: {str(e)}") from e
     finally:
         cur.close()
 
@@ -302,9 +297,7 @@ async def build_and_persist(
 
         # Step 3: Update chunk importance
         print(f"[{repo_id}] Updating chunk importance scores...")
-        importance_updated = await update_chunk_importance(
-            repo_id, pagerank_scores, db_conn
-        )
+        importance_updated = await update_chunk_importance(repo_id, pagerank_scores, db_conn)
 
         print(f"[{repo_id}] Updated {importance_updated} chunks with importance scores")
 
@@ -328,7 +321,7 @@ async def build_and_persist(
 
     except Exception as e:
         print(f"[{repo_id}] Error building and persisting graph: {str(e)}")
-        raise RuntimeError(f"Failed to build and persist graph: {str(e)}")
+        raise RuntimeError(f"Failed to build and persist graph: {str(e)}") from e
 
 
 class GraphManager:
@@ -418,7 +411,7 @@ class GraphManager:
         graph = self.graphs[repo_id]
         return get_related_files(graph, seed_files, hops, max_results)
 
-    def clear_cache(self, repo_id: Optional[str] = None):
+    def clear_cache(self, repo_id: str | None = None):
         """
         Clear cached graphs and scores.
 
@@ -434,7 +427,7 @@ class GraphManager:
 
 
 # Global graph manager instance
-_graph_manager: Optional[GraphManager] = None
+_graph_manager: GraphManager | None = None
 
 
 def get_graph_manager() -> GraphManager:

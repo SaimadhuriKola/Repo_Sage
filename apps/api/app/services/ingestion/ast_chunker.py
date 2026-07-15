@@ -5,9 +5,7 @@ Extracts functions, classes, and other semantic units from code files
 using tree-sitter, with automatic chunk merging and size enforcement.
 """
 
-from dataclasses import dataclass
-from typing import Literal,Optional
-
+from typing import Literal
 
 from intervaltree import IntervalTree
 from pydantic import BaseModel, Field
@@ -16,10 +14,10 @@ from .repo_walker import FileInfo
 
 try:
     from tree_sitter_languages import get_language, get_parser
-except ImportError:
+except ImportError as err:
     raise ImportError(
         "tree-sitter-languages is required. Install with: pip install tree-sitter-languages"
-    )
+    ) from err
 
 
 class Chunk(BaseModel):
@@ -30,9 +28,7 @@ class Chunk(BaseModel):
     language: str = Field(..., description="Programming language")
     start_line: int = Field(..., description="Start line number (1-based)")
     end_line: int = Field(..., description="End line number (1-based, inclusive)")
-    symbol_name: Optional[str] = Field(
-        None, description="Name of function, class, or module"
-    )
+    symbol_name: str | None = Field(None, description="Name of function, class, or module")
     chunk_type: Literal["function", "class", "module", "comment", "other"] = Field(
         ..., description="Type of chunk"
     )
@@ -105,7 +101,7 @@ FALLBACK_CHUNK_SIZE = 80
 FALLBACK_OVERLAP = 20
 
 
-def _get_symbol_name(node) -> Optional[str]:
+def _get_symbol_name(node) -> str | None:
     """
     Extract symbol name from an AST node.
 
@@ -125,7 +121,7 @@ def _get_symbol_name(node) -> Optional[str]:
 
 def _extract_node_chunks(
     file_info: FileInfo, language: str
-) -> list[tuple[int, int, str, Optional[str]]]:
+) -> list[tuple[int, int, str, str | None]]:
     """
     Extract semantic chunks from code using tree-sitter AST.
 
@@ -144,7 +140,7 @@ def _extract_node_chunks(
         if not grammar_name:
             return chunks
 
-        lang = get_language(grammar_name)
+        get_language(grammar_name)
         parser = get_parser(grammar_name)
     except Exception:
         return chunks
@@ -174,9 +170,7 @@ def _extract_node_chunks(
         elif node.type in rules.get("module", []):
             # For exports, try to extract the contained declaration
             for child in node.children:
-                if child.type in (
-                    rules.get("function", []) + rules.get("class", [])
-                ):
+                if child.type in (rules.get("function", []) + rules.get("class", [])):
                     symbol = _get_symbol_name(child)
                     start_line = child.start_point[0] + 1
                     end_line = child.end_point[0] + 1
@@ -210,8 +204,8 @@ def _get_lines(content: str, start_line: int, end_line: int) -> str:
 
 
 def _merge_overlapping_chunks(
-    chunks: list[tuple[int, int, str, Optional[str]]]
-) -> list[tuple[int, int, str, Optional[str]]]:
+    chunks: list[tuple[int, int, str, str | None]],
+) -> list[tuple[int, int, str, str | None]]:
     """
     Merge overlapping chunks, keeping the more specific (smaller) one.
 
@@ -226,38 +220,36 @@ def _merge_overlapping_chunks(
     if not chunks:
         return chunks
 
-    # Build interval tree (using 0-based intervals for compatibility)
+    # Build interval tree. IntervalTree requires begin < end, so we store
+    # half-open intervals [start, end + 1) to keep single-line chunks valid.
     tree = IntervalTree()
-    for i, (start, end, node_type, symbol) in enumerate(chunks):
-        # Store index in the interval data
-        tree.add((start, end, i, node_type, symbol))
+    for i, (start, end, _node_type, _symbol) in enumerate(chunks):
+        tree[start : end + 1] = i
 
     merged = []
-    seen_indices = set()
+    seen_spans = set()
 
-    # Sort chunks by start line, then by size (smaller first)
-    sorted_chunks = sorted(chunks, key=lambda x: (x[0], x[1] - x[0]))
-
-    for i, (start, end, node_type, symbol) in enumerate(sorted_chunks):
-        if i in seen_indices:
+    for start, end, node_type, symbol in chunks:
+        span = (start, end)
+        if span in seen_spans:
             continue
 
-        # Find all overlapping intervals
-        overlaps = tree.overlap(start, end + 1)
-        # Find the smallest interval (most specific)
-        smallest = min(overlaps, key=lambda x: x[2] - x[0])
+        # Among all chunks overlapping this span, keep only the most specific
+        # (smallest) one to avoid emitting both a container and its members.
+        overlaps = tree[start : end + 1]
+        smallest = min(overlaps, key=lambda iv: iv.length())
 
-        if smallest[2] == (start, end):  # This is the smallest
+        if smallest.begin == start and smallest.end == end + 1:
             merged.append((start, end, node_type, symbol))
-            seen_indices.add(i)
+            seen_spans.add(span)
 
     return merged
 
 
 def _split_large_chunks(
-    chunks: list[tuple[int, int, str, Optional[str]]],
+    chunks: list[tuple[int, int, str, str | None]],
     content: str,
-) -> list[tuple[int, int, str, Optional[str]]]:
+) -> list[tuple[int, int, str, str | None]]:
     """
     Split chunks larger than MAX_CHUNK_LINES.
 
@@ -286,7 +278,7 @@ def _split_large_chunks(
 
 def _create_fallback_chunks(
     file_info: FileInfo,
-) -> list[tuple[int, int, str, Optional[str]]]:
+) -> list[tuple[int, int, str, str | None]]:
     """
     Create chunks for unsupported languages using sliding window.
 
@@ -371,7 +363,7 @@ def _extract_python_imports(
     imports = []
 
     try:
-        lang = get_language("python")
+        get_language("python")
         parser = get_parser("python")
         tree = parser.parse(file_info.content.encode("utf-8"))
     except Exception:
@@ -397,9 +389,7 @@ def _extract_python_imports(
             # from module import name
             module_name = None
             for i, child in enumerate(node.children):
-                if child.type == "dotted_name" or (
-                    child.type == "identifier" and i > 0
-                ):
+                if child.type == "dotted_name" or (child.type == "identifier" and i > 0):
                     module_name = child.text.decode("utf-8", errors="ignore")
                     break
 
@@ -427,7 +417,7 @@ def _extract_typescript_imports(
 
     try:
         grammar = "typescript" if file_info.language == "typescript" else "javascript"
-        lang = get_language(grammar)
+        get_language(grammar)
         parser = get_parser(grammar)
         tree = parser.parse(file_info.content.encode("utf-8"))
     except Exception:
@@ -443,7 +433,7 @@ def _extract_typescript_imports(
                 if child.type == "string":
                     source = child.text.decode("utf-8", errors="ignore")
                     # Remove quotes
-                    source = source.strip('\'"')
+                    source = source.strip("'\"")
                     break
 
             if source:
@@ -469,7 +459,7 @@ def _extract_go_imports(
     imports = []
 
     try:
-        lang = get_language("go")
+        get_language("go")
         parser = get_parser("go")
         tree = parser.parse(file_info.content.encode("utf-8"))
     except Exception:
@@ -483,7 +473,7 @@ def _extract_go_imports(
             for child in node.children:
                 if child.type == "string":
                     source = child.text.decode("utf-8", errors="ignore")
-                    source = source.strip('\'"')
+                    source = source.strip("'\"")
                     imports.append(
                         ImportEdge(
                             source_file=file_info.file_path,
@@ -508,7 +498,7 @@ def _extract_rust_imports(
     imports = []
 
     try:
-        lang = get_language("rust")
+        get_language("rust")
         parser = get_parser("rust")
         tree = parser.parse(file_info.content.encode("utf-8"))
     except Exception:
@@ -523,7 +513,7 @@ def _extract_rust_imports(
             for child in node.children:
                 if child.type == "identifier":
                     path_parts.append(child.text.decode("utf-8", errors="ignore"))
-            
+
             if path_parts:
                 imports.append(
                     ImportEdge(
@@ -547,7 +537,7 @@ def _extract_java_imports(
     imports = []
 
     try:
-        lang = get_language("java")
+        get_language("java")
         parser = get_parser("java")
         tree = parser.parse(file_info.content.encode("utf-8"))
     except Exception:

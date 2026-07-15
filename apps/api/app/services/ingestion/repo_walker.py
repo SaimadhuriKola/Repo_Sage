@@ -7,11 +7,8 @@ Handles repository cloning, file walking, filtering, and structured output.
 import asyncio
 import re
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
-from typing import Optional
-from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
 
@@ -94,7 +91,7 @@ MAX_FILE_SIZE = 500 * 1024
 MAX_FILES = 5000
 
 
-def _parse_github_url(github_url: str) -> tuple[str, str, Optional[str]]:
+def _parse_github_url(github_url: str) -> tuple[str, str, str | None]:
     """
     Parse GitHub URL to extract owner, repo, and optional branch.
 
@@ -114,9 +111,7 @@ def _parse_github_url(github_url: str) -> tuple[str, str, Optional[str]]:
         github_url = github_url[:-4]
 
     # Handle https://github.com/owner/repo URLs
-    if github_url.startswith("https://github.com/") or github_url.startswith(
-        "http://github.com/"
-    ):
+    if github_url.startswith("https://github.com/") or github_url.startswith("http://github.com/"):
         parts = github_url.rstrip("/").split("/")
         if len(parts) < 5:
             raise ValueError(
@@ -152,9 +147,7 @@ def _parse_github_url(github_url: str) -> tuple[str, str, Optional[str]]:
             )
         return owner, repo, None
 
-    raise ValueError(
-        f"Invalid GitHub URL format: {github_url}. Must be HTTPS or SSH format"
-    )
+    raise ValueError(f"Invalid GitHub URL format: {github_url}. Must be HTTPS or SSH format")
 
 
 def _is_binary_file(file_path: Path) -> bool:
@@ -172,7 +165,7 @@ def _is_binary_file(file_path: Path) -> bool:
             content = f.read(512)  # Read first 512 bytes for detection
             content.decode("utf-8")
             return False
-    except (UnicodeDecodeError, IOError):
+    except (OSError, UnicodeDecodeError):
         return True
 
 
@@ -181,7 +174,7 @@ def _should_skip_dir(dir_name: str) -> bool:
     return dir_name in SKIP_DIRS
 
 
-def _get_language(file_path: Path) -> Optional[str]:
+def _get_language(file_path: Path) -> str | None:
     """
     Detect language from file extension.
 
@@ -199,9 +192,7 @@ def _get_language(file_path: Path) -> Optional[str]:
     return LANGUAGE_MAP.get(suffix)
 
 
-async def _clone_repository(
-    github_url: str, repo_id: str, target_path: Path
-) -> None:
+async def _clone_repository(github_url: str, repo_id: str, target_path: Path) -> None:
     """
     Clone a GitHub repository with timeout.
 
@@ -228,12 +219,12 @@ async def _clone_repository(
 
         try:
             await asyncio.wait_for(process.wait(), timeout=60.0)
-        except asyncio.TimeoutError:
+        except TimeoutError as err:
             process.kill()
             raise IngestionError(
                 f"Repository clone timed out after 60 seconds for {github_url}",
                 status="timeout",
-            )
+            ) from err
 
         if process.returncode != 0:
             stderr = (await process.stderr.read()).decode("utf-8", errors="ignore")
@@ -247,13 +238,13 @@ async def _clone_repository(
                 status="error",
             )
 
-    except asyncio.CancelledError:
-        raise IngestionError("Clone operation cancelled", status="error")
-    except FileNotFoundError:
+    except asyncio.CancelledError as err:
+        raise IngestionError("Clone operation cancelled", status="error") from err
+    except FileNotFoundError as err:
         raise IngestionError(
             "Git is not installed or not available in PATH",
             status="error",
-        )
+        ) from err
 
 
 async def clone_and_walk(github_url: str, repo_id: str) -> list[FileInfo]:
@@ -278,7 +269,7 @@ async def clone_and_walk(github_url: str, repo_id: str) -> list[FileInfo]:
     try:
         owner, repo, branch = _parse_github_url(github_url)
     except ValueError as e:
-        raise ValueError(f"Invalid GitHub URL: {str(e)}")
+        raise ValueError(f"Invalid GitHub URL: {str(e)}") from e
 
     # Prepare clone URL (prefer https for public repos)
     if not github_url.startswith("git@"):
@@ -366,7 +357,7 @@ async def clone_and_walk(github_url: str, repo_id: str) -> list[FileInfo]:
                 )
                 files.append(file_info)
 
-            except (OSError, IOError):
+            except OSError:
                 # Skip files that can't be read
                 continue
 
