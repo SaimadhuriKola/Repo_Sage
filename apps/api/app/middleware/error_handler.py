@@ -10,7 +10,6 @@ import json
 import logging
 import traceback
 import uuid
-from typing import Optional
 
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -20,6 +19,7 @@ from ..core.settings import get_settings
 # Optional Sentry integration
 try:
     import sentry_sdk
+
     HAS_SENTRY = True
 except ImportError:
     HAS_SENTRY = False
@@ -36,7 +36,7 @@ class ApplicationError(Exception):
         code: str,
         message: str,
         status_code: int = 500,
-        details: Optional[dict] = None,
+        details: dict | None = None,
     ):
         self.code = code
         self.message = message
@@ -48,7 +48,7 @@ class ApplicationError(Exception):
 class IngestionError(ApplicationError):
     """Error during repository ingestion."""
 
-    def __init__(self, message: str, details: Optional[dict] = None):
+    def __init__(self, message: str, details: dict | None = None):
         super().__init__(
             code="INGESTION_ERROR",
             message=message,
@@ -60,7 +60,7 @@ class IngestionError(ApplicationError):
 class ValidationError(ApplicationError):
     """Validation error in request."""
 
-    def __init__(self, message: str, details: Optional[dict] = None):
+    def __init__(self, message: str, details: dict | None = None):
         super().__init__(
             code="VALIDATION_ERROR",
             message=message,

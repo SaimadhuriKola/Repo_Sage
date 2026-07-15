@@ -17,12 +17,10 @@ import hashlib
 import json
 import time
 import uuid
-from typing import Optional
 
 import httpx
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ..core.settings import get_settings
 
@@ -68,7 +66,7 @@ class UpstashRateLimiter:
         self,
         user_id: str,
         endpoint: str,
-    ) -> tuple[bool, Optional[int]]:
+    ) -> tuple[bool, int | None]:
         """
         Check if request is within rate limit.
 
@@ -136,10 +134,10 @@ class UpstashRateLimiter:
 
 
 # Global rate limiter instance
-_rate_limiter: Optional[UpstashRateLimiter] = None
+_rate_limiter: UpstashRateLimiter | None = None
 
 
-def get_rate_limiter() -> Optional[UpstashRateLimiter]:
+def get_rate_limiter() -> UpstashRateLimiter | None:
     """Get global rate limiter instance."""
     return _rate_limiter
 

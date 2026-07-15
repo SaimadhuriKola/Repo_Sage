@@ -25,7 +25,7 @@ export function SettingsPage() {
         type: 'success',
         text: 'Settings saved successfully',
       });
-    } catch (error) {
+    } catch {
       setMessage({
         type: 'error',
         text: 'Failed to save settings',

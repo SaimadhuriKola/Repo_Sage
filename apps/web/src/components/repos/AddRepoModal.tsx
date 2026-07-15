@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   GitBranch,
@@ -24,7 +24,7 @@ interface ProgressEvent {
   error?: string;
 }
 
-const GITHUB_URL_PATTERN = /^https:\/\/github\.com\/([^\/]+)\/([^\/]+)\/?$/;
+const GITHUB_URL_PATTERN = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/?$/;
 
 const getStageIcon = (
   stage: ProgressEvent['stage']

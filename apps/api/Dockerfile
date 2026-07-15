@@ -7,7 +7,7 @@ RUN pip install --no-cache-dir uv
 COPY apps/api/pyproject.toml .
 COPY apps/api/app ./app
 
-RUN uv pip install --no-cache-dir -e .
+RUN uv pip install --system --no-cache-dir -e .
 
 EXPOSE 8000
 

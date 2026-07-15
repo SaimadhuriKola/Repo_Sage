@@ -17,12 +17,10 @@ FROM node:20-alpine
 
 WORKDIR /app
 
-RUN npm install -g pnpm
-
 COPY --from=builder /app/apps/web/dist ./dist
 COPY --from=builder /app/apps/web/package.json ./
 
-RUN pnpm add -g serve
+RUN npm install -g serve
 
 EXPOSE 5173
 

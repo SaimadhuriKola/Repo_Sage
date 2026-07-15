@@ -5,7 +5,6 @@ Provides semantic embeddings for code chunks with fallback to local models.
 """
 
 import asyncio
-from typing import Optional
 
 from pydantic import BaseModel
 
@@ -13,12 +12,14 @@ from .ast_chunker import Chunk
 
 try:
     import google.generativeai as genai
+
     HAS_GENAI = True
 except ImportError:
     HAS_GENAI = False
 
 try:
     from sentence_transformers import SentenceTransformer
+
     HAS_SENTENCE_TRANSFORMERS = True
 except ImportError:
     HAS_SENTENCE_TRANSFORMERS = False
@@ -27,7 +28,7 @@ except ImportError:
 class EmbeddingConfig(BaseModel):
     """Configuration for embedding service."""
 
-    gemini_api_key: Optional[str] = None
+    gemini_api_key: str | None = None
     use_local_fallback: bool = True
 
 
@@ -53,15 +54,12 @@ async def _get_local_embedding_model():
             # Run in executor to avoid blocking
             loop = asyncio.get_event_loop()
             _embedding_model = await loop.run_in_executor(
-                None,
-                lambda: SentenceTransformer("all-MiniLM-L6-v2")
+                None, lambda: SentenceTransformer("all-MiniLM-L6-v2")
             )
         return _embedding_model
 
 
-async def _get_gemini_embeddings(
-    texts: list[str], api_key: str
-) -> Optional[list[list[float]]]:
+async def _get_gemini_embeddings(texts: list[str], api_key: str) -> list[list[float]] | None:
     """
     Get embeddings from Google Gemini API with retry logic.
 
@@ -90,7 +88,7 @@ async def _get_gemini_embeddings(
                     model="models/text-embedding-004",
                     content=texts,
                     task_type="RETRIEVAL_DOCUMENT",
-                )
+                ),
             )
 
             # Extract embeddings from response
@@ -106,20 +104,16 @@ async def _get_gemini_embeddings(
         except Exception as e:
             if attempt < max_attempts - 1:
                 delay = base_delay ** (attempt + 1)
-                print(
-                    f"Gemini API error on attempt {attempt + 1}, retrying in {delay}s: {str(e)}"
-                )
+                print(f"Gemini API error on attempt {attempt + 1}, retrying in {delay}s: {str(e)}")
                 await asyncio.sleep(delay)
             else:
-                print(
-                    f"Gemini API failed after {max_attempts} attempts: {str(e)}"
-                )
+                print(f"Gemini API failed after {max_attempts} attempts: {str(e)}")
                 return None
 
     return None
 
 
-async def _get_local_embeddings(texts: list[str]) -> Optional[list[list[float]]]:
+async def _get_local_embeddings(texts: list[str]) -> list[list[float]] | None:
     """
     Get embeddings from local sentence-transformers model.
 
@@ -135,8 +129,7 @@ async def _get_local_embeddings(texts: list[str]) -> Optional[list[list[float]]]
 
         # Run embedding in executor to avoid blocking
         embeddings = await loop.run_in_executor(
-            None,
-            lambda: model.encode(texts, convert_to_numpy=True)
+            None, lambda: model.encode(texts, convert_to_numpy=True)
         )
 
         # Convert numpy arrays to lists
@@ -178,7 +171,7 @@ def _prepare_chunk_text(chunk: Chunk) -> str:
 
 async def embed_chunks(
     chunks: list[Chunk],
-    config: Optional[EmbeddingConfig] = None,
+    config: EmbeddingConfig | None = None,
 ) -> list[tuple[Chunk, list[float]]]:
     """
     Embed code chunks using Google Gemini with fallback to local model.
@@ -236,9 +229,7 @@ async def embed_chunks(
         # Get new embeddings for uncached items
         if uncached_texts:
             if config.gemini_api_key:
-                new_embeddings = await _get_gemini_embeddings(
-                    uncached_texts, config.gemini_api_key
-                )
+                new_embeddings = await _get_gemini_embeddings(uncached_texts, config.gemini_api_key)
                 if new_embeddings is None and config.use_local_fallback:
                     print("Falling back to local embeddings...")
                     new_embeddings = await _get_local_embeddings(uncached_texts)
@@ -246,21 +237,19 @@ async def embed_chunks(
                 if config.use_local_fallback:
                     new_embeddings = await _get_local_embeddings(uncached_texts)
                 else:
-                    raise RuntimeError(
-                        "No Gemini API key provided and local fallback disabled"
-                    )
+                    raise RuntimeError("No Gemini API key provided and local fallback disabled")
 
             if new_embeddings is None:
                 raise RuntimeError("All embedding methods failed")
 
             # Store new embeddings in cache and results
-            for idx, embedding in zip(uncached_indices, new_embeddings):
+            for idx, embedding in zip(uncached_indices, new_embeddings, strict=False):
                 embeddings[idx] = embedding
                 text_hash = hash(batch_texts[idx])
                 _embedding_cache[text_hash] = embedding
 
         # Create result tuples
-        for chunk, embedding in zip(batch_chunks, embeddings):
+        for chunk, embedding in zip(batch_chunks, embeddings, strict=False):
             if embedding is not None:
                 result.append((chunk, embedding))
 

@@ -4,10 +4,8 @@ Authentication module for RepoSage using Supabase JWT.
 Handles JWT verification and user extraction from Bearer tokens.
 """
 
-from typing import Optional
-
 from fastapi import HTTPException, Request
-from supabase import Client, create_client
+from supabase import create_client
 
 
 class AuthManager:
@@ -62,7 +60,7 @@ class AuthManager:
         try:
             # Verify JWT with Supabase
             # The JWT should be signed by Supabase and contain user info
-            decoded = self.client.auth.get_session()
+            self.client.auth.get_session()
 
             # If session verification is not available directly, we can use
             # the token to extract the user. Supabase JWTs are standard JWT format.
@@ -88,16 +86,16 @@ class AuthManager:
 
                 return user_id
 
-            except ExpiredSignatureError:
+            except ExpiredSignatureError as err:
                 raise HTTPException(
                     status_code=401,
                     detail="Token has expired",
-                )
-            except DecodeError:
+                ) from err
+            except DecodeError as err:
                 raise HTTPException(
                     status_code=401,
                     detail="Invalid token format",
-                )
+                ) from err
 
         except HTTPException:
             raise
@@ -106,11 +104,11 @@ class AuthManager:
             raise HTTPException(
                 status_code=401,
                 detail="Failed to verify token",
-            )
+            ) from e
 
 
 # Global auth manager instance
-_auth_manager: Optional[AuthManager] = None
+_auth_manager: AuthManager | None = None
 
 
 def get_auth_manager() -> AuthManager:
@@ -119,6 +117,7 @@ def get_auth_manager() -> AuthManager:
     if _auth_manager is None:
         # Import environment variables
         import os
+
         from dotenv import load_dotenv
 
         load_dotenv()
@@ -127,9 +126,7 @@ def get_auth_manager() -> AuthManager:
         supabase_key = os.getenv("SUPABASE_KEY")
 
         if not supabase_url or not supabase_key:
-            raise RuntimeError(
-                "SUPABASE_URL and SUPABASE_KEY environment variables are required"
-            )
+            raise RuntimeError("SUPABASE_URL and SUPABASE_KEY environment variables are required")
 
         _auth_manager = AuthManager(supabase_url, supabase_key)
 

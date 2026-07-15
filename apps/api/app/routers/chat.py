@@ -4,20 +4,19 @@ Chat router for RepoSage with SSE streaming and Langfuse tracing.
 Handles conversations, message history, and real-time token streaming.
 """
 
-import asyncio
 import json
 import uuid
+from collections.abc import AsyncGenerator
 from datetime import datetime
-from typing import AsyncGenerator, Literal, Optional
+from typing import Literal
 
-import psycopg2
 import networkx as nx
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 from supabase import Client, create_client
 
-from ..agents.pipeline import Citation, run_pipeline
+from ..agents.pipeline import run_pipeline
 from ..core.auth import get_current_user
 from ..core.settings import get_settings
 from ..services.graph import get_graph_manager
@@ -25,6 +24,7 @@ from ..services.ingestion.storage import get_storage_manager
 
 try:
     from langfuse import Langfuse
+
     HAS_LANGFUSE = True
 except ImportError:
     HAS_LANGFUSE = False
@@ -55,7 +55,7 @@ class MessageResponse(BaseModel):
     id: str
     role: Literal["user", "assistant"]
     content: str
-    citations: Optional[list[dict]] = None
+    citations: list[dict] | None = None
     created_at: str
 
 
@@ -75,7 +75,7 @@ def _get_supabase_client(settings) -> Client:
     return create_client(settings.supabase_url, settings.supabase_key)
 
 
-def _get_langfuse(settings) -> Optional[Langfuse]:
+def _get_langfuse(settings) -> Langfuse | None:
     """Get Langfuse client if configured."""
     if not HAS_LANGFUSE or not settings.langfuse_public_key:
         return None
@@ -111,27 +111,31 @@ async def create_conversation(
     try:
         # Verify repo exists and belongs to user
         try:
-            storage_manager = get_storage_manager()
+            get_storage_manager()
             # For now, assume repo exists if we can reach storage
-        except Exception:
+        except Exception as e:
             raise HTTPException(
                 status_code=400,
                 detail="Repository not found",
-            )
+            ) from e
 
         # Generate conversation ID
         conversation_id = str(uuid.uuid4())
 
         # Insert into Supabase
-        response = supabase.table("conversations").insert(
-            {
-                "id": conversation_id,
-                "user_id": user_id,
-                "repo_id": request_body.repo_id,
-                "mode": request_body.mode,
-                "created_at": datetime.utcnow().isoformat(),
-            }
-        ).execute()
+        response = (
+            supabase.table("conversations")
+            .insert(
+                {
+                    "id": conversation_id,
+                    "user_id": user_id,
+                    "repo_id": request_body.repo_id,
+                    "mode": request_body.mode,
+                    "created_at": datetime.utcnow().isoformat(),
+                }
+            )
+            .execute()
+        )
 
         if not response.data:
             raise HTTPException(
@@ -154,7 +158,7 @@ async def create_conversation(
         raise HTTPException(
             status_code=500,
             detail=f"Failed to create conversation: {str(e)}",
-        )
+        ) from e
 
 
 @router.get("/{conversation_id}/stream")
@@ -184,8 +188,6 @@ async def stream_chat(
         """Generate SSE events."""
         trace_id = str(uuid.uuid4())
         trace = None
-        current_agent = None
-        final_state = None
 
         try:
             # Verify conversation belongs to user
@@ -198,7 +200,7 @@ async def stream_chat(
             )
 
             if not conv_response.data:
-                yield f'event: error\ndata: {{"message": "Conversation not found"}}\n\n'
+                yield 'event: error\ndata: {"message": "Conversation not found"}\n\n'
                 return
 
             conversation = conv_response.data[0]
@@ -227,7 +229,7 @@ async def stream_chat(
             ).execute()
 
             # Get conversation history (last 6 messages for context)
-            history_response = (
+            (
                 supabase.table("messages")
                 .select("*")
                 .eq("conversation_id", conversation_id)
@@ -236,13 +238,11 @@ async def stream_chat(
                 .execute()
             )
 
-            history = history_response.data or []
-
             # Get database connection and graph
             # For this implementation, we'll use Supabase directly
             # In production, you'd use proper DB connection pooling
-            storage_manager = get_storage_manager()
-            graph_manager = get_graph_manager()
+            get_storage_manager()
+            get_graph_manager()
 
             # Load graph
             # Note: This is simplified; in production you'd have a real DB connection
@@ -268,15 +268,13 @@ async def stream_chat(
                     mode=mode,
                 )
 
-                final_state = result
-
                 # Stream tokens from result
                 for token in result.get("stream_tokens", []):
-                    yield f'event: token\ndata: {json.dumps({"token": token})}\n\n'
+                    yield f"event: token\ndata: {json.dumps({'token': token})}\n\n"
 
                 # Emit agent steps
-                for sub_q in result.get("sub_questions", []):
-                    yield f'event: agent_step\ndata: {json.dumps({{"agent": "planner", "status": "completed"}})}\n\n'
+                for _sub_q in result.get("sub_questions", []):
+                    yield f"event: agent_step\ndata: {json.dumps({{'agent': 'planner', 'status': 'completed'}})}\n\n"
 
                 # Emit done event with final results
                 done_data = {
@@ -308,7 +306,7 @@ async def stream_chat(
 
             except Exception as e:
                 print(f"Pipeline error: {str(e)}")
-                yield f'event: error\ndata: {json.dumps({{"message": str(e)}})}\n\n'
+                yield f"event: error\ndata: {json.dumps({{'message': str(e)}})}\n\n"
 
             finally:
                 # Flush Langfuse
@@ -319,7 +317,7 @@ async def stream_chat(
             raise
         except Exception as e:
             print(f"Stream error: {str(e)}")
-            yield f'event: error\ndata: {json.dumps({{"message": str(e)}})}\n\n'
+            yield f"event: error\ndata: {json.dumps({{'message': str(e)}})}\n\n"
 
     return EventSourceResponse(event_generator())
 
@@ -401,7 +399,7 @@ async def get_conversation_messages(
         raise HTTPException(
             status_code=500,
             detail=f"Failed to retrieve messages: {str(e)}",
-        )
+        ) from e
 
 
 @router.get("")
@@ -449,7 +447,7 @@ async def list_conversations(
         raise HTTPException(
             status_code=500,
             detail=f"Failed to list conversations: {str(e)}",
-        )
+        ) from e
 
 
 @router.delete("/{conversation_id}")
@@ -506,4 +504,4 @@ async def delete_conversation(
         raise HTTPException(
             status_code=500,
             detail=f"Failed to delete conversation: {str(e)}",
-        )
+        ) from e

@@ -4,8 +4,6 @@ Settings and configuration for RepoSage API.
 Loads environment variables and provides a singleton settings instance.
 """
 
-from typing import Optional
-
 from pydantic_settings import BaseSettings
 
 
@@ -19,39 +17,39 @@ class Settings(BaseSettings):
     environment: str = "development"  # development, staging, production
 
     # Supabase
-    supabase_url: str
-    supabase_key: str
-    supabase_service_key: Optional[str] = None
+    supabase_url: str = ""
+    supabase_key: str = ""
+    supabase_service_key: str | None = None
 
     # Google APIs
-    google_api_key: str
-    gemini_api_key: Optional[str] = None
+    google_api_key: str = ""
+    gemini_api_key: str | None = None
 
     # Groq
-    groq_api_key: str
+    groq_api_key: str = ""
 
     # Langfuse (optional for tracing)
-    langfuse_public_key: Optional[str] = None
-    langfuse_secret_key: Optional[str] = None
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: str | None = None
     langfuse_host: str = "https://cloud.langfuse.com"
 
     # Database
-    database_url: Optional[str] = None
-    postgres_host: Optional[str] = None
-    postgres_port: Optional[int] = 5432
-    postgres_db: Optional[str] = None
-    postgres_user: Optional[str] = None
-    postgres_password: Optional[str] = None
+    database_url: str | None = None
+    postgres_host: str | None = None
+    postgres_port: int | None = 5432
+    postgres_db: str | None = None
+    postgres_user: str | None = None
+    postgres_password: str | None = None
 
     # JWT
-    jwt_secret: Optional[str] = None
+    jwt_secret: str | None = None
 
     # Rate Limiting (Upstash Redis)
-    upstash_redis_url: Optional[str] = None
-    upstash_redis_token: Optional[str] = None
+    upstash_redis_url: str | None = None
+    upstash_redis_token: str | None = None
 
     # Monitoring & Error Tracking (Sentry)
-    sentry_dsn: Optional[str] = None
+    sentry_dsn: str | None = None
 
     class Config:
         env_file = ".env"
@@ -60,7 +58,7 @@ class Settings(BaseSettings):
 
 
 # Singleton settings instance
-_settings: Optional[Settings] = None
+_settings: Settings | None = None
 
 
 def get_settings() -> Settings:

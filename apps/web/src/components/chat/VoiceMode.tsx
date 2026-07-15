@@ -62,7 +62,6 @@ export function useVoiceMode(): UseVoiceModeReturn {
   const [autoSpeak, setAutoSpeak] = useState(false);
   const recognitionRef = useRef<SpeechRecognitionObject | null>(null);
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Initialize speech recognition
   useEffect(() => {
@@ -199,6 +198,11 @@ export function useVoiceMode(): UseVoiceModeReturn {
   const toggleAutoSpeak = useCallback((): void => {
     setAutoSpeak((prev) => !prev);
   }, []);
+
+  // Expose the speak function via window for parent components.
+  useEffect(() => {
+    (window as any).__voiceSpeaker = speak;
+  }, [speak]);
 
   // Stop speaking when user starts typing
   useEffect(() => {
@@ -410,7 +414,6 @@ export function VoiceMode({
     isSpeaking,
     startListening,
     stopListening,
-    speak,
     toggleAutoSpeak,
     autoSpeak,
   } = useVoiceMode();
@@ -461,11 +464,6 @@ export function VoiceMode({
         onToggle={toggleAutoSpeak}
       />
 
-      {/* Expose speak function via window for parent components */}
-      {React.useMemo(() => {
-        (window as any).__voiceSpeaker = speak;
-        return null;
-      }, [speak])}
     </div>
   );
 }

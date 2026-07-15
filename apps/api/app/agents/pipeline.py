@@ -7,13 +7,13 @@ to produce citation-grounded answers with optional looping for refinement.
 
 import json
 import re
-from typing import Any, Literal, Optional, TypedDict
+from typing import Any, Literal, TypedDict
 
 import networkx as nx
 import psycopg2
 from langchain_groq import ChatGroq
-from langgraph.graph import StateGraph
 from langgraph.checkpoint.memory import MemorySaver
+from langgraph.graph import StateGraph
 from pydantic import BaseModel, Field
 
 from ..services.retrieval import RetrievedChunk, retrieve_and_rerank
@@ -49,7 +49,7 @@ class PipelineState(TypedDict):
     confidence: float
     reflection_notes: str
     stream_tokens: list[str]
-    error: Optional[str]
+    error: str | None
     iteration_count: int
 
 
@@ -87,9 +87,7 @@ def _extract_citations_from_text(text: str, chunks: list[RetrievedChunk]) -> lis
                     start_line=start_line,
                     end_line=end_line,
                     quote=chunk.content[
-                        max(0, (start_line - chunk.start_line) * 40) : (
-                            end_line - chunk.start_line
-                        )
+                        max(0, (start_line - chunk.start_line) * 40) : (end_line - chunk.start_line)
                         * 40
                     ],
                 )

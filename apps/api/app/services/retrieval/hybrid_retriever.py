@@ -7,22 +7,70 @@ using Reciprocal Rank Fusion for state-of-the-art code retrieval.
 
 import asyncio
 import re
-from typing import Optional
 
 import networkx as nx
 import psycopg2
 from pydantic import BaseModel, Field
 from rank_bm25 import BM25Okapi
 
-
 # Stopwords for tokenization
 STOPWORDS = {
-    "a", "an", "and", "are", "as", "at", "be", "but", "by", "for",
-    "if", "in", "into", "is", "it", "no", "not", "of", "on", "or",
-    "such", "that", "the", "then", "to", "too", "very", "was", "will",
-    "with", "from", "this", "they", "them", "these", "those", "can",
-    "could", "should", "would", "do", "does", "did", "have", "has", "had",
-    "may", "might", "must", "shall", "which", "who", "what", "where", "when", "why",
+    "a",
+    "an",
+    "and",
+    "are",
+    "as",
+    "at",
+    "be",
+    "but",
+    "by",
+    "for",
+    "if",
+    "in",
+    "into",
+    "is",
+    "it",
+    "no",
+    "not",
+    "of",
+    "on",
+    "or",
+    "such",
+    "that",
+    "the",
+    "then",
+    "to",
+    "too",
+    "very",
+    "was",
+    "will",
+    "with",
+    "from",
+    "this",
+    "they",
+    "them",
+    "these",
+    "those",
+    "can",
+    "could",
+    "should",
+    "would",
+    "do",
+    "does",
+    "did",
+    "have",
+    "has",
+    "had",
+    "may",
+    "might",
+    "must",
+    "shall",
+    "which",
+    "who",
+    "what",
+    "where",
+    "when",
+    "why",
 }
 
 
@@ -33,7 +81,7 @@ class RetrievedChunk(BaseModel):
     file_path: str = Field(..., description="Relative path to file")
     start_line: int = Field(..., description="Start line number")
     end_line: int = Field(..., description="End line number")
-    symbol_name: Optional[str] = Field(None, description="Function/class name")
+    symbol_name: str | None = Field(None, description="Function/class name")
     content: str = Field(..., description="Chunk source code")
     language: str = Field(..., description="Programming language")
     importance: float = Field(..., description="PageRank importance score")
@@ -72,7 +120,7 @@ class HybridRetriever:
         repo_id: str,
         user_id: str,
         db_conn: psycopg2.extensions.connection,
-        graph: Optional[nx.DiGraph] = None,
+        graph: nx.DiGraph | None = None,
     ):
         """
         Initialize hybrid retriever.
@@ -89,7 +137,7 @@ class HybridRetriever:
         self.graph = graph or nx.DiGraph()
 
         # BM25 index cache
-        self._bm25: Optional[BM25Okapi] = None
+        self._bm25: BM25Okapi | None = None
         self._chunk_ids: list[str] = []
         self._chunk_texts: list[str] = []
 
@@ -140,7 +188,7 @@ class HybridRetriever:
             print(f"Built BM25 index with {len(self._chunk_ids)} chunks")
 
         except Exception as e:
-            raise RuntimeError(f"Failed to build BM25 index: {str(e)}")
+            raise RuntimeError(f"Failed to build BM25 index: {str(e)}") from e
         finally:
             cur.close()
 
@@ -479,7 +527,7 @@ class HybridRetriever:
             return ranked[:top_k]
 
         except Exception as e:
-            raise RuntimeError(f"Retrieval failed: {str(e)}")
+            raise RuntimeError(f"Retrieval failed: {str(e)}") from e
 
     async def retrieve_with_context(
         self,
@@ -530,7 +578,7 @@ class RetrieverManager:
         repo_id: str,
         user_id: str,
         db_conn: psycopg2.extensions.connection,
-        graph: Optional[nx.DiGraph] = None,
+        graph: nx.DiGraph | None = None,
         rebuild_index: bool = False,
     ) -> HybridRetriever:
         """
@@ -570,7 +618,7 @@ class RetrieverManager:
 
         return retriever
 
-    def clear_cache(self, repo_id: Optional[str] = None, user_id: Optional[str] = None):
+    def clear_cache(self, repo_id: str | None = None, user_id: str | None = None):
         """
         Clear cached retrievers.
 
@@ -592,7 +640,7 @@ class RetrieverManager:
 
 
 # Global retriever manager instance
-_retriever_manager: Optional[RetrieverManager] = None
+_retriever_manager: RetrieverManager | None = None
 
 
 def get_retriever_manager() -> RetrieverManager:

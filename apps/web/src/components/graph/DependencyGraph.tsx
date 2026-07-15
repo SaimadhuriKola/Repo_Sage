@@ -11,7 +11,6 @@ import ReactFlow, {
   MarkerType,
 } from 'reactflow';
 import dagre from '@dagrejs/dagre';
-import { ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
 import 'reactflow/dist/style.css';
 
 interface GraphNode {
@@ -126,42 +125,6 @@ const SkeletonLoader: React.FC = () => (
     <div className="w-24 h-24 rounded-full bg-gradient-to-r from-purple-600 to-cyan-600 opacity-20 animate-pulse" />
   </div>
 );
-
-const CustomNode: React.FC<{
-  data: { label: string; language: string; importance: number; filePath: string };
-  selected?: boolean;
-}> = ({ data, selected }) => {
-  const size = calculateNodeSize(data.importance);
-  const color = getLanguageColor(data.language);
-  const isBold = data.importance > 0.7;
-
-  return (
-    <div
-      className={`flex items-center justify-center rounded-full transition-all cursor-pointer ${
-        selected ? 'ring-2 ring-yellow-400' : ''
-      }`}
-      style={{
-        width: size,
-        height: size,
-        backgroundColor: color,
-        opacity: 0.85,
-        boxShadow: selected ? `0 0 8px ${color}` : `0 2px 4px rgba(0,0,0,0.3)`,
-      }}
-      title={data.filePath}
-    >
-      <span
-        className={`text-center text-xs px-2 text-white break-words overflow-hidden ${
-          isBold ? 'font-bold' : 'font-semibold'
-        }`}
-        style={{
-          fontSize: Math.max(8, Math.min(14, size / 8)),
-        }}
-      >
-        {data.label}
-      </span>
-    </div>
-  );
-};
 
 export function DependencyGraph({
   repoId,

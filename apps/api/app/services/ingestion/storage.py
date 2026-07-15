@@ -4,9 +4,6 @@ Storage module for RepoSage using Supabase pgvector.
 Stores code chunks, embeddings, and import graphs in PostgreSQL.
 """
 
-from typing import Any, Optional
-
-import psycopg2
 from psycopg2.extras import execute_values
 from psycopg2.pool import SimpleConnectionPool
 
@@ -16,7 +13,7 @@ from .ast_chunker import Chunk, ImportEdge
 class StorageManager:
     """Manager for database operations."""
 
-    def __init__(self, connection_pool: Optional[SimpleConnectionPool] = None):
+    def __init__(self, connection_pool: SimpleConnectionPool | None = None):
         """
         Initialize storage manager.
 
@@ -104,7 +101,7 @@ class StorageManager:
 
         except Exception as e:
             conn.rollback()
-            raise RuntimeError(f"Failed to store chunks: {str(e)}")
+            raise RuntimeError(f"Failed to store chunks: {str(e)}") from e
 
         finally:
             if self.connection_pool:
@@ -182,7 +179,7 @@ class StorageManager:
 
         except Exception as e:
             conn.rollback()
-            raise RuntimeError(f"Failed to store graph edges: {str(e)}")
+            raise RuntimeError(f"Failed to store graph edges: {str(e)}") from e
 
         finally:
             if self.connection_pool:
@@ -194,9 +191,9 @@ class StorageManager:
         self,
         repo_id: str,
         status: str,
-        file_count: Optional[int] = None,
-        chunk_count: Optional[int] = None,
-        error_message: Optional[str] = None,
+        file_count: int | None = None,
+        chunk_count: int | None = None,
+        error_message: str | None = None,
     ) -> bool:
         """
         Update repository ingestion status.
@@ -239,7 +236,7 @@ class StorageManager:
 
             sql = f"""
                 UPDATE repos
-                SET {', '.join(updates)}
+                SET {", ".join(updates)}
                 WHERE repo_id = %s
             """
 
@@ -250,7 +247,7 @@ class StorageManager:
 
         except Exception as e:
             conn.rollback()
-            raise RuntimeError(f"Failed to update repo status: {str(e)}")
+            raise RuntimeError(f"Failed to update repo status: {str(e)}") from e
 
         finally:
             if self.connection_pool:
@@ -258,7 +255,7 @@ class StorageManager:
             else:
                 conn.close()
 
-    async def get_repo(self, repo_id: str, user_id: str) -> Optional[dict]:
+    async def get_repo(self, repo_id: str, user_id: str) -> dict | None:
         """
         Get repository metadata.
 
@@ -384,8 +381,12 @@ class StorageManager:
             cur = conn.cursor()
 
             # Delete in order: chunks, graph_edges, repos
-            cur.execute("DELETE FROM chunks WHERE repo_id = %s AND user_id = %s", (repo_id, user_id))
-            cur.execute("DELETE FROM graph_edges WHERE repo_id = %s AND user_id = %s", (repo_id, user_id))
+            cur.execute(
+                "DELETE FROM chunks WHERE repo_id = %s AND user_id = %s", (repo_id, user_id)
+            )
+            cur.execute(
+                "DELETE FROM graph_edges WHERE repo_id = %s AND user_id = %s", (repo_id, user_id)
+            )
             cur.execute("DELETE FROM repos WHERE repo_id = %s AND user_id = %s", (repo_id, user_id))
 
             conn.commit()
@@ -393,7 +394,7 @@ class StorageManager:
 
         except Exception as e:
             conn.rollback()
-            raise RuntimeError(f"Failed to delete repository: {str(e)}")
+            raise RuntimeError(f"Failed to delete repository: {str(e)}") from e
 
         finally:
             if self.connection_pool:
@@ -403,7 +404,7 @@ class StorageManager:
 
 
 # Global storage manager instance
-_storage_manager: Optional[StorageManager] = None
+_storage_manager: StorageManager | None = None
 
 
 def get_storage_manager() -> StorageManager:

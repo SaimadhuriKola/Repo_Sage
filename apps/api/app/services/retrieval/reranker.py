@@ -8,7 +8,6 @@ candidates using cross-encoder models or LLM-as-judge fallback.
 import asyncio
 import json
 import re
-from typing import Optional
 
 import networkx as nx
 import psycopg2
@@ -18,18 +17,21 @@ from .hybrid_retriever import HybridRetriever, RetrievedChunk
 
 try:
     from sentence_transformers import CrossEncoder
+
     HAS_CROSS_ENCODER = True
 except ImportError:
     HAS_CROSS_ENCODER = False
 
 try:
     from langchain_groq import ChatGroq
+
     HAS_GROQ = True
 except ImportError:
     HAS_GROQ = False
 
 try:
     import google.generativeai as genai
+
     HAS_GENAI = True
 except ImportError:
     HAS_GENAI = False
@@ -104,63 +106,31 @@ def deduplicate_chunks(
         # Initialize LSH index
         lsh = MinHashLSH(threshold=threshold, num_perm=num_perm)
 
-        # Track kept chunks and their MinHash signatures
-        kept_chunks = []
-        chunk_minhashs = {}
-        seen_indices = set()
+        # Map of kept chunk index -> chunk. Using indices keeps ordering stable
+        # and avoids fragile equality/identity comparisons between chunks.
+        kept: dict[int, RetrievedChunk] = {}
 
         for i, chunk in enumerate(chunks):
-            # Create MinHash for this chunk's content
             mh = _create_minhash(chunk.content, num_perm)
-            chunk_minhashs[i] = mh
+            similar = lsh.query(mh)
 
-            # Check for similar chunks already in LSH
-            similar_indices = lsh.query(mh)
-
-            # If no duplicates found, add this chunk
-            if not similar_indices:
+            if not similar:
                 lsh.insert(str(i), mh)
-                kept_chunks.append(chunk)
-                seen_indices.add(i)
-            else:
-                # Found similar chunk(s)
-                # Compare importance scores and keep the higher one
-                best_idx = i
-                best_chunk = chunk
+                kept[i] = chunk
+                continue
 
-                for sim_idx_str in similar_indices:
-                    sim_idx = int(sim_idx_str)
-                    if sim_idx in seen_indices:
-                        # Get the kept chunk corresponding to this index
-                        kept_chunk = next(
-                            (c for c in kept_chunks if chunks.index(c) == sim_idx),
-                            None,
-                        )
+            # A near-duplicate already exists. Keep only the higher-importance
+            # chunk: replace the existing one if this chunk is more important,
+            # otherwise drop this chunk.
+            dup_idx = int(similar[0])
+            if dup_idx in kept and chunk.importance > kept[dup_idx].importance:
+                lsh.remove(str(dup_idx))
+                del kept[dup_idx]
+                lsh.insert(str(i), mh)
+                kept[i] = chunk
 
-                        if kept_chunk and chunk.importance > kept_chunk.importance:
-                            best_idx = i
-                            best_chunk = chunk
-
-                            # Remove the old chunk from kept list
-                            kept_chunks = [c for c in kept_chunks if c != kept_chunk]
-                            lsh = MinHashLSH(threshold=threshold, num_perm=num_perm)
-
-                            # Rebuild LSH without the removed chunk
-                            for kc in kept_chunks:
-                                kc_mh = _create_minhash(kc.content, num_perm)
-                                kc_idx = next(
-                                    (j for j, c in enumerate(chunks) if c == kc),
-                                    None,
-                                )
-                                if kc_idx is not None:
-                                    lsh.insert(str(kc_idx), kc_mh)
-
-                if best_idx not in seen_indices:
-                    lsh.insert(str(best_idx), chunk_minhashs[best_idx])
-                    kept_chunks.append(best_chunk)
-                    seen_indices.add(best_idx)
-
-        return kept_chunks
+        # Preserve ascending index order of the surviving chunks.
+        return [kept[i] for i in sorted(kept)]
 
     except Exception as e:
         print(f"Deduplication error: {str(e)}")
@@ -265,19 +235,19 @@ class CrossEncoderReranker:
         )
 
         # Create (chunk, score) tuples
-        scored_chunks = list(zip(chunks, scores))
+        scored_chunks = list(zip(chunks, scores, strict=False))
 
         # Sort by cross-encoder score descending
         ranked = sorted(scored_chunks, key=lambda x: x[1], reverse=True)
 
         # Update retrieval scores with cross-encoder scores
         result = []
-        for i, (chunk, score) in enumerate(ranked[:top_k]):
+        for _i, (chunk, score) in enumerate(ranked[:top_k]):
             # Normalize score if needed (cross-encoder outputs vary)
             normalized_score = float(score)
             if normalized_score > 1.0:
                 # Likely logits, apply sigmoid
-                normalized_score = 1.0 / (1.0 + (2.71828 ** -normalized_score))
+                normalized_score = 1.0 / (1.0 + (2.71828**-normalized_score))
 
             # Create new chunk with updated score
             reranked_chunk = RetrievedChunk(
@@ -348,9 +318,7 @@ Only return the JSON array, no other text."""
             json_match = re.search(r"\[.*\]", response_text, re.DOTALL)
             if not json_match:
                 print("Failed to parse LLM response")
-                return sorted(chunks, key=lambda x: x.retrieval_score, reverse=True)[
-                    :top_k
-                ]
+                return sorted(chunks, key=lambda x: x.retrieval_score, reverse=True)[:top_k]
 
             scores_data = json.loads(json_match.group())
 
@@ -358,9 +326,7 @@ Only return the JSON array, no other text."""
             scores_map = {item["index"] - 1: item["score"] for item in scores_data}
 
             # Create (chunk, score) tuples
-            scored_chunks = [
-                (chunk, scores_map.get(i, 0.0)) for i, chunk in enumerate(chunks)
-            ]
+            scored_chunks = [(chunk, scores_map.get(i, 0.0)) for i, chunk in enumerate(chunks)]
 
             # Sort by LLM score descending
             ranked = sorted(scored_chunks, key=lambda x: x[1], reverse=True)
@@ -392,7 +358,7 @@ Only return the JSON array, no other text."""
 
 
 # Global reranker instance
-_reranker: Optional[CrossEncoderReranker] = None
+_reranker: CrossEncoderReranker | None = None
 
 
 def get_reranker() -> CrossEncoderReranker:
@@ -410,7 +376,7 @@ async def retrieve_and_rerank(
     db_conn: psycopg2.extensions.connection,
     graph: nx.DiGraph,
     top_k: int = 10,
-    embedding_config: Optional[dict] = None,
+    embedding_config: dict | None = None,
 ) -> list[RetrievedChunk]:
     """
     Full retrieval and re-ranking pipeline.
@@ -477,7 +443,7 @@ async def retrieve_and_rerank(
         return reranked
 
     except Exception as e:
-        raise RuntimeError(f"Retrieve and rerank failed: {str(e)}")
+        raise RuntimeError(f"Retrieve and rerank failed: {str(e)}") from e
 
 
 def _embed_query(query: str) -> list[float]:
@@ -496,6 +462,7 @@ def _embed_query(query: str) -> list[float]:
     try:
         # Configure Gemini
         import os
+
         from dotenv import load_dotenv
 
         load_dotenv()
@@ -520,4 +487,4 @@ def _embed_query(query: str) -> list[float]:
             raise RuntimeError("Unexpected embedding response format")
 
     except Exception as e:
-        raise RuntimeError(f"Query embedding failed: {str(e)}")
+        raise RuntimeError(f"Query embedding failed: {str(e)}") from e

@@ -8,17 +8,15 @@ with real-time SSE progress streaming.
 import asyncio
 import json
 import uuid
-from typing import Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
 from ..core.auth import get_current_user
 from ..services.ingestion.ast_chunker import extract_imports, parse_file
-from ..services.ingestion.embedder import embed_chunks, EmbeddingConfig
+from ..services.ingestion.embedder import EmbeddingConfig, embed_chunks
 from ..services.ingestion.repo_walker import (
-    IngestionError,
     cleanup_repo,
     clone_and_walk,
 )
@@ -37,10 +35,10 @@ class RepoResponse(BaseModel):
 
     repo_id: str
     status: str
-    github_url: Optional[str] = None
-    file_count: Optional[int] = None
-    chunk_count: Optional[int] = None
-    error_message: Optional[str] = None
+    github_url: str | None = None
+    file_count: int | None = None
+    chunk_count: int | None = None
+    error_message: str | None = None
 
 
 class ProgressEvent(BaseModel):
@@ -87,7 +85,7 @@ async def run_ingestion(
     user_id: str,
     github_url: str,
     storage: StorageManager,
-    embedding_config: Optional[EmbeddingConfig] = None,
+    embedding_config: EmbeddingConfig | None = None,
 ):
     """
     Background task for repository ingestion pipeline.
@@ -170,7 +168,7 @@ async def run_ingestion(
                     ProgressEvent(
                         stage="parsing",
                         progress=progress,
-                        message=f"Parsed {i+1}/{total_files} files, {len(all_chunks)} chunks",
+                        message=f"Parsed {i + 1}/{total_files} files, {len(all_chunks)} chunks",
                     ),
                 )
 
@@ -350,7 +348,7 @@ async def create_repo(
         raise HTTPException(
             status_code=400,
             detail=f"Invalid GitHub URL: {str(e)}",
-        )
+        ) from e
 
     # Generate repo_id
     repo_id = str(uuid.uuid4())
@@ -411,6 +409,7 @@ async def get_repo_progress(
     Returns:
         EventSourceResponse with SSE stream
     """
+
     async def event_generator():
         """Generate SSE events."""
         while True:
@@ -470,7 +469,7 @@ async def list_repos(
         raise HTTPException(
             status_code=500,
             detail=f"Failed to list repositories: {str(e)}",
-        )
+        ) from e
 
 
 @router.delete("/{repo_id}")
@@ -521,7 +520,7 @@ async def delete_repo(
         raise HTTPException(
             status_code=500,
             detail=f"Failed to delete repository: {str(e)}",
-        )
+        ) from e
 
 
 @router.get("/{repo_id}")
@@ -569,4 +568,4 @@ async def get_repo(
         raise HTTPException(
             status_code=500,
             detail=f"Failed to retrieve repository: {str(e)}",
-        )
+        ) from e
