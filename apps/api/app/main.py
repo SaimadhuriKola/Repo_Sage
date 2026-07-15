@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from .core.settings import get_settings
 from .middleware import (
     ErrorHandlerMiddleware,
     RateLimitMiddleware,
@@ -11,6 +12,8 @@ from .routers import chat, repos
 
 # Initialize rate limiter
 init_rate_limiter()
+
+settings = get_settings()
 
 app = FastAPI(
     title="RepoSage API",
@@ -26,10 +29,10 @@ app.add_middleware(RateLimitMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.cors_origins(),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-User-ID"],
 )
 
 # Include routers
