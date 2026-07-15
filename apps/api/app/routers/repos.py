@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
 from ..core.auth import get_current_user
+from ..core.http import http_error_boundary
 from ..services.ingestion.ast_chunker import extract_imports, parse_file
 from ..services.ingestion.embedder import embed_chunks, EmbeddingConfig
 from ..services.ingestion.repo_walker import (
@@ -41,6 +42,18 @@ class RepoResponse(BaseModel):
     file_count: Optional[int] = None
     chunk_count: Optional[int] = None
     error_message: Optional[str] = None
+
+    @classmethod
+    def from_repo(cls, repo: dict) -> "RepoResponse":
+        """Build a RepoResponse from a storage repo dict."""
+        return cls(
+            repo_id=repo["repo_id"],
+            status=repo["status"],
+            github_url=repo["github_url"],
+            file_count=repo["file_count"],
+            chunk_count=repo["chunk_count"],
+            error_message=repo["error_message"],
+        )
 
 
 class ProgressEvent(BaseModel):
@@ -453,24 +466,9 @@ async def list_repos(
 
     storage = get_storage_manager()
 
-    try:
+    with http_error_boundary("list repositories"):
         repos = await storage.list_repos(user_id, limit, offset)
-        return [
-            RepoResponse(
-                repo_id=repo["repo_id"],
-                status=repo["status"],
-                github_url=repo["github_url"],
-                file_count=repo["file_count"],
-                chunk_count=repo["chunk_count"],
-                error_message=repo["error_message"],
-            )
-            for repo in repos
-        ]
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to list repositories: {str(e)}",
-        )
+        return [RepoResponse.from_repo(repo) for repo in repos]
 
 
 @router.delete("/{repo_id}")
@@ -495,7 +493,7 @@ async def delete_repo(
 
     storage = get_storage_manager()
 
-    try:
+    with http_error_boundary("delete repository"):
         # Verify user owns this repo
         repo = await storage.get_repo(repo_id, user_id)
         if not repo:
@@ -514,14 +512,6 @@ async def delete_repo(
             )
 
         return {"message": "Repository deleted successfully", "repo_id": repo_id}
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to delete repository: {str(e)}",
-        )
 
 
 @router.get("/{repo_id}")
@@ -546,7 +536,7 @@ async def get_repo(
 
     storage = get_storage_manager()
 
-    try:
+    with http_error_boundary("retrieve repository"):
         repo = await storage.get_repo(repo_id, user_id)
         if not repo:
             raise HTTPException(
@@ -554,19 +544,4 @@ async def get_repo(
                 detail="Repository not found",
             )
 
-        return RepoResponse(
-            repo_id=repo["repo_id"],
-            status=repo["status"],
-            github_url=repo["github_url"],
-            file_count=repo["file_count"],
-            chunk_count=repo["chunk_count"],
-            error_message=repo["error_message"],
-        )
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to retrieve repository: {str(e)}",
-        )
+        return RepoResponse.from_repo(repo)

@@ -19,6 +19,7 @@ from supabase import Client, create_client
 
 from ..agents.pipeline import Citation, run_pipeline
 from ..core.auth import get_current_user
+from ..core.http import http_error_boundary
 from ..core.settings import get_settings
 from ..services.graph import get_graph_manager
 from ..services.ingestion.storage import get_storage_manager
@@ -75,6 +76,37 @@ def _get_supabase_client(settings) -> Client:
     return create_client(settings.supabase_url, settings.supabase_key)
 
 
+def _fetch_owned_conversation(
+    supabase: Client, conversation_id: str, user_id: str
+) -> dict:
+    """
+    Fetch a conversation owned by the user or raise 404.
+
+    Args:
+        supabase: Supabase client
+        conversation_id: Conversation ID
+        user_id: Authenticated user ID
+
+    Returns:
+        Conversation row dict
+
+    Raises:
+        HTTPException: 404 if the conversation is not found for this user
+    """
+    response = (
+        supabase.table("conversations")
+        .select("*")
+        .eq("id", conversation_id)
+        .eq("user_id", user_id)
+        .execute()
+    )
+
+    if not response.data:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    return response.data[0]
+
+
 def _get_langfuse(settings) -> Optional[Langfuse]:
     """Get Langfuse client if configured."""
     if not HAS_LANGFUSE or not settings.langfuse_public_key:
@@ -108,16 +140,16 @@ async def create_conversation(
     settings = get_settings()
     supabase = _get_supabase_client(settings)
 
-    try:
+    with http_error_boundary("create conversation"):
         # Verify repo exists and belongs to user
         try:
-            storage_manager = get_storage_manager()
+            get_storage_manager()
             # For now, assume repo exists if we can reach storage
-        except Exception:
+        except Exception as e:
             raise HTTPException(
                 status_code=400,
                 detail="Repository not found",
-            )
+            ) from e
 
         # Generate conversation ID
         conversation_id = str(uuid.uuid4())
@@ -145,15 +177,6 @@ async def create_conversation(
             repo_id=conv["repo_id"],
             mode=conv["mode"],
             created_at=conv["created_at"],
-        )
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        print(f"Error creating conversation: {str(e)}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to create conversation: {str(e)}",
         )
 
 
@@ -345,21 +368,9 @@ async def get_conversation_messages(
     settings = get_settings()
     supabase = _get_supabase_client(settings)
 
-    try:
+    with http_error_boundary("retrieve messages"):
         # Verify conversation belongs to user
-        conv_response = (
-            supabase.table("conversations")
-            .select("*")
-            .eq("id", conversation_id)
-            .eq("user_id", user_id)
-            .execute()
-        )
-
-        if not conv_response.data:
-            raise HTTPException(
-                status_code=404,
-                detail="Conversation not found",
-            )
+        _fetch_owned_conversation(supabase, conversation_id, user_id)
 
         # Get all messages
         messages_response = (
@@ -394,15 +405,6 @@ async def get_conversation_messages(
             messages=messages,
         )
 
-    except HTTPException:
-        raise
-    except Exception as e:
-        print(f"Error retrieving messages: {str(e)}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to retrieve messages: {str(e)}",
-        )
-
 
 @router.get("")
 async def list_conversations(
@@ -424,7 +426,7 @@ async def list_conversations(
     settings = get_settings()
     supabase = _get_supabase_client(settings)
 
-    try:
+    with http_error_boundary("list conversations"):
         response = (
             supabase.table("conversations")
             .select("*")
@@ -443,13 +445,6 @@ async def list_conversations(
             )
             for conv in response.data or []
         ]
-
-    except Exception as e:
-        print(f"Error listing conversations: {str(e)}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to list conversations: {str(e)}",
-        )
 
 
 @router.delete("/{conversation_id}")
@@ -473,21 +468,9 @@ async def delete_conversation(
     settings = get_settings()
     supabase = _get_supabase_client(settings)
 
-    try:
+    with http_error_boundary("delete conversation"):
         # Verify conversation belongs to user
-        conv_response = (
-            supabase.table("conversations")
-            .select("*")
-            .eq("id", conversation_id)
-            .eq("user_id", user_id)
-            .execute()
-        )
-
-        if not conv_response.data:
-            raise HTTPException(
-                status_code=404,
-                detail="Conversation not found",
-            )
+        _fetch_owned_conversation(supabase, conversation_id, user_id)
 
         # Delete messages
         supabase.table("messages").delete().eq("conversation_id", conversation_id).execute()
@@ -498,12 +481,3 @@ async def delete_conversation(
         ).execute()
 
         return {"message": "Conversation deleted successfully"}
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        print(f"Error deleting conversation: {str(e)}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to delete conversation: {str(e)}",
-        )
