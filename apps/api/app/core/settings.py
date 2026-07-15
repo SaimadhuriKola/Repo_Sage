@@ -22,6 +22,12 @@ class Settings(BaseSettings):
     supabase_url: str
     supabase_key: str
     supabase_service_key: Optional[str] = None
+    # Secret used by Supabase to sign JWTs (HS256). Required to verify tokens.
+    supabase_jwt_secret: Optional[str] = None
+
+    # CORS: comma-separated list of allowed origins.
+    # Leave empty to fall back to safe localhost defaults in development.
+    cors_allow_origins: str = ""
 
     # Google APIs
     google_api_key: str
@@ -57,6 +63,28 @@ class Settings(BaseSettings):
         env_file = ".env"
         env_file_encoding = "utf-8"
         case_sensitive = False
+
+    def cors_origins(self) -> list[str]:
+        """Resolve the list of allowed CORS origins.
+
+        Uses the explicit ``cors_allow_origins`` allowlist when provided.
+        Falls back to common localhost dev origins outside of production so
+        that a wildcard origin is never combined with credentialed requests.
+        """
+        if self.cors_allow_origins.strip():
+            return [
+                origin.strip() for origin in self.cors_allow_origins.split(",") if origin.strip()
+            ]
+
+        if self.environment.lower() == "production":
+            return []
+
+        return [
+            "http://localhost:5173",
+            "http://localhost:3000",
+            "http://127.0.0.1:5173",
+            "http://127.0.0.1:3000",
+        ]
 
 
 # Singleton settings instance

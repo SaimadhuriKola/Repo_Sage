@@ -6,23 +6,27 @@ Handles JWT verification and user extraction from Bearer tokens.
 
 from typing import Optional
 
+import jwt
 from fastapi import HTTPException, Request
-from supabase import Client, create_client
+from jwt import InvalidTokenError
+from supabase import create_client
 
 
 class AuthManager:
     """Manager for authentication operations."""
 
-    def __init__(self, supabase_url: str, supabase_key: str):
+    def __init__(self, supabase_url: str, supabase_key: str, jwt_secret: str):
         """
         Initialize auth manager with Supabase credentials.
 
         Args:
             supabase_url: Supabase project URL
-            supabase_key: Supabase anon/public key (for JWT verification only)
+            supabase_key: Supabase anon/public key
+            jwt_secret: Supabase JWT secret used to verify token signatures (HS256)
         """
         self.supabase_url = supabase_url
         self.supabase_key = supabase_key
+        self.jwt_secret = jwt_secret
         self.client = create_client(supabase_url, supabase_key)
 
     async def get_current_user(self, request: Request) -> str:
@@ -60,53 +64,34 @@ class AuthManager:
         token = parts[1]
 
         try:
-            # Verify JWT with Supabase
-            # The JWT should be signed by Supabase and contain user info
-            decoded = self.client.auth.get_session()
+            # Verify the JWT signature, expiry, and audience against the
+            # Supabase JWT secret. Supabase signs access tokens with HS256
+            # and sets the "authenticated" audience for logged-in users.
+            decoded_token = jwt.decode(
+                token,
+                self.jwt_secret,
+                algorithms=["HS256"],
+                audience="authenticated",
+            )
 
-            # If session verification is not available directly, we can use
-            # the token to extract the user. Supabase JWTs are standard JWT format.
-            import jwt
-            from jwt import DecodeError, ExpiredSignatureError
+            user_id = decoded_token.get("sub")
 
-            try:
-                # Decode without verification first to get claims (in production,
-                # verify the signature with Supabase's public key)
-                decoded_token = jwt.decode(
-                    token,
-                    options={"verify_signature": False},
-                )
-
-                # Extract user_id from token claims
-                user_id = decoded_token.get("sub")
-
-                if not user_id:
-                    raise HTTPException(
-                        status_code=401,
-                        detail="Token does not contain user ID",
-                    )
-
-                return user_id
-
-            except ExpiredSignatureError:
+            if not user_id:
                 raise HTTPException(
                     status_code=401,
-                    detail="Token has expired",
+                    detail="Token does not contain user ID",
                 )
-            except DecodeError:
-                raise HTTPException(
-                    status_code=401,
-                    detail="Invalid token format",
-                )
+
+            return user_id
 
         except HTTPException:
             raise
-        except Exception as e:
-            print(f"Auth error: {str(e)}")
+        except InvalidTokenError:
+            # Covers expired, malformed, wrong-signature, and bad-audience tokens.
             raise HTTPException(
                 status_code=401,
-                detail="Failed to verify token",
-            )
+                detail="Invalid or expired token",
+            ) from None
 
 
 # Global auth manager instance
@@ -124,14 +109,19 @@ def get_auth_manager() -> AuthManager:
         load_dotenv()
 
         supabase_url = os.getenv("SUPABASE_URL")
-        supabase_key = os.getenv("SUPABASE_KEY")
+        supabase_key = os.getenv("SUPABASE_KEY") or os.getenv("SUPABASE_ANON_KEY")
+        jwt_secret = os.getenv("SUPABASE_JWT_SECRET")
 
         if not supabase_url or not supabase_key:
+            raise RuntimeError("SUPABASE_URL and SUPABASE_KEY environment variables are required")
+
+        if not jwt_secret:
             raise RuntimeError(
-                "SUPABASE_URL and SUPABASE_KEY environment variables are required"
+                "SUPABASE_JWT_SECRET environment variable is required to verify "
+                "authentication tokens"
             )
 
-        _auth_manager = AuthManager(supabase_url, supabase_key)
+        _auth_manager = AuthManager(supabase_url, supabase_key, jwt_secret)
 
     return _auth_manager
 

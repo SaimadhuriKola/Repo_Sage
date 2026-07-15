@@ -20,6 +20,7 @@ import uuid
 from typing import Optional
 
 import httpx
+import jwt
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -162,19 +163,36 @@ def init_rate_limiter() -> None:
 
 
 def _get_user_id(request: Request) -> str:
-    """Extract user ID from request."""
-    # Try headers first
-    user_id = request.headers.get("X-User-ID")
-    if user_id:
-        return user_id
+    """Derive a rate-limit key from a trusted identity.
 
-    # Try from auth (would be set by auth middleware)
-    if hasattr(request.state, "user_id"):
-        return request.state.user_id
+    Never trusts client-supplied identity headers (e.g. ``X-User-ID``), which
+    could otherwise be spoofed to evade or poison another user's rate limit.
+    Prefers the verified subject of the bearer token, falling back to a hash
+    of the client IP address for unauthenticated requests.
+    """
+    auth_header = request.headers.get("Authorization")
+    if auth_header:
+        parts = auth_header.split()
+        if len(parts) == 2 and parts[0].lower() == "bearer":
+            try:
+                from ..core.auth import get_auth_manager
 
-    # Fallback: use IP address
+                decoded = jwt.decode(
+                    parts[1],
+                    get_auth_manager().jwt_secret,
+                    algorithms=["HS256"],
+                    audience="authenticated",
+                )
+                sub = decoded.get("sub")
+                if sub:
+                    return f"user:{sub}"
+            except Exception:
+                # Fall through to IP-based limiting on any verification failure.
+                pass
+
+    # Fallback: hash of client IP address
     client_host = request.client.host if request.client else "unknown"
-    return hashlib.sha256(client_host.encode()).hexdigest()[:16]
+    return "ip:" + hashlib.sha256(client_host.encode()).hexdigest()[:16]
 
 
 def _classify_endpoint(path: str, method: str) -> str:
