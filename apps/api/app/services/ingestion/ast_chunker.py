@@ -5,6 +5,7 @@ Extracts functions, classes, and other semantic units from code files
 using tree-sitter, with automatic chunk merging and size enforcement.
 """
 
+import logging
 from dataclasses import dataclass
 from typing import Literal,Optional
 
@@ -14,12 +15,14 @@ from pydantic import BaseModel, Field
 
 from .repo_walker import FileInfo
 
+logger = logging.getLogger(__name__)
+
 try:
     from tree_sitter_languages import get_language, get_parser
-except ImportError:
+except ImportError as e:
     raise ImportError(
         "tree-sitter-languages is required. Install with: pip install tree-sitter-languages"
-    )
+    ) from e
 
 
 class Chunk(BaseModel):
@@ -147,11 +150,20 @@ def _extract_node_chunks(
         lang = get_language(grammar_name)
         parser = get_parser(grammar_name)
     except Exception:
+        logger.debug(
+            "Failed to load parser for language %s (%s)",
+            language,
+            file_info.file_path,
+            exc_info=True,
+        )
         return chunks
 
     try:
         tree = parser.parse(file_info.content.encode("utf-8"))
     except Exception:
+        logger.debug(
+            "Failed to parse AST for %s", file_info.file_path, exc_info=True
+        )
         return chunks
 
     root_node = tree.root_node
@@ -375,6 +387,9 @@ def _extract_python_imports(
         parser = get_parser("python")
         tree = parser.parse(file_info.content.encode("utf-8"))
     except Exception:
+        logger.debug(
+            "Failed to parse imports for %s", file_info.file_path, exc_info=True
+        )
         return imports
 
     root = tree.root_node
@@ -431,6 +446,9 @@ def _extract_typescript_imports(
         parser = get_parser(grammar)
         tree = parser.parse(file_info.content.encode("utf-8"))
     except Exception:
+        logger.debug(
+            "Failed to parse imports for %s", file_info.file_path, exc_info=True
+        )
         return imports
 
     root = tree.root_node
@@ -473,6 +491,9 @@ def _extract_go_imports(
         parser = get_parser("go")
         tree = parser.parse(file_info.content.encode("utf-8"))
     except Exception:
+        logger.debug(
+            "Failed to parse imports for %s", file_info.file_path, exc_info=True
+        )
         return imports
 
     root = tree.root_node
@@ -512,6 +533,9 @@ def _extract_rust_imports(
         parser = get_parser("rust")
         tree = parser.parse(file_info.content.encode("utf-8"))
     except Exception:
+        logger.debug(
+            "Failed to parse imports for %s", file_info.file_path, exc_info=True
+        )
         return imports
 
     root = tree.root_node
@@ -551,6 +575,9 @@ def _extract_java_imports(
         parser = get_parser("java")
         tree = parser.parse(file_info.content.encode("utf-8"))
     except Exception:
+        logger.debug(
+            "Failed to parse imports for %s", file_info.file_path, exc_info=True
+        )
         return imports
 
     root = tree.root_node

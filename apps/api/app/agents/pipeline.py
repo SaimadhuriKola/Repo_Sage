@@ -6,6 +6,7 @@ to produce citation-grounded answers with optional looping for refinement.
 """
 
 import json
+import logging
 import re
 from typing import Any, Literal, Optional, TypedDict
 
@@ -17,6 +18,8 @@ from langgraph.checkpoint.memory import MemorySaver
 from pydantic import BaseModel, Field
 
 from ..services.retrieval import RetrievedChunk, retrieve_and_rerank
+
+logger = logging.getLogger(__name__)
 
 
 class Citation(BaseModel):
@@ -169,7 +172,7 @@ Return ONLY a JSON object with this exact format:
         }
 
     except Exception as e:
-        print(f"Planner error: {str(e)}")
+        logger.exception("Planner error")
         return {
             "sub_questions": [question],
             "error": f"Planner error: {str(e)}",
@@ -212,8 +215,8 @@ async def retriever_node(
                     if chunk.chunk_id not in all_chunks:
                         all_chunks[chunk.chunk_id] = chunk
 
-            except Exception as e:
-                print(f"Error retrieving for '{sub_question}': {str(e)}")
+            except Exception:
+                logger.exception("Error retrieving for sub-question: %s", sub_question)
                 continue
 
         # Convert back to list and take top 12
@@ -229,7 +232,7 @@ async def retriever_node(
         }
 
     except Exception as e:
-        print(f"Retriever error: {str(e)}")
+        logger.exception("Retriever error")
         return {
             "error": f"Retriever error: {str(e)}",
             "retrieved_chunks": [],
@@ -311,8 +314,8 @@ async def code_walker_node(
                                     )
                                     additional_chunks[chunk_id] = chunk
 
-                    except Exception as e:
-                        print(f"Error walking symbol {symbol}: {str(e)}")
+                    except Exception:
+                        logger.exception("Error walking symbol %s", symbol)
                         continue
 
         # Merge additional chunks with retrieved chunks
@@ -331,7 +334,7 @@ async def code_walker_node(
         }
 
     except Exception as e:
-        print(f"CodeWalker error: {str(e)}")
+        logger.exception("CodeWalker error")
         return {
             "walked_symbols": list(walked_symbols),
             "error": f"CodeWalker error: {str(e)}",
@@ -419,7 +422,7 @@ Provide your answer with inline citations."""
         }
 
     except Exception as e:
-        print(f"Synthesizer error: {str(e)}")
+        logger.exception("Synthesizer error")
         return {
             "draft_answer": f"Error generating answer: {str(e)}",
             "stream_tokens": [],
@@ -488,7 +491,7 @@ Verify and rate this answer."""
         }
 
     except Exception as e:
-        print(f"Critic error: {str(e)}")
+        logger.exception("Critic error")
         return {
             "confidence": 0.5,
             "reflection_notes": f"Critic error: {str(e)}",
@@ -651,7 +654,7 @@ async def run_pipeline(
         }
 
     except Exception as e:
-        print(f"Pipeline execution error: {str(e)}")
+        logger.exception("Pipeline execution error")
         return {
             "final_answer": "",
             "citations": [],

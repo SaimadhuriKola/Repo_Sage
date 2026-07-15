@@ -5,6 +5,7 @@ Handles repository cloning, file walking, filtering, and structured output.
 """
 
 import asyncio
+import logging
 import re
 import shutil
 import subprocess
@@ -14,6 +15,8 @@ from typing import Optional
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
 
 
 class FileInfo(BaseModel):
@@ -228,12 +231,12 @@ async def _clone_repository(
 
         try:
             await asyncio.wait_for(process.wait(), timeout=60.0)
-        except asyncio.TimeoutError:
+        except asyncio.TimeoutError as e:
             process.kill()
             raise IngestionError(
                 f"Repository clone timed out after 60 seconds for {github_url}",
                 status="timeout",
-            )
+            ) from e
 
         if process.returncode != 0:
             stderr = (await process.stderr.read()).decode("utf-8", errors="ignore")
@@ -248,12 +251,14 @@ async def _clone_repository(
             )
 
     except asyncio.CancelledError:
-        raise IngestionError("Clone operation cancelled", status="error")
-    except FileNotFoundError:
+        # Never swallow cancellation: re-raise so the surrounding task can
+        # actually be cancelled rather than being masked as an ingestion error.
+        raise
+    except FileNotFoundError as e:
         raise IngestionError(
             "Git is not installed or not available in PATH",
             status="error",
-        )
+        ) from e
 
 
 async def clone_and_walk(github_url: str, repo_id: str) -> list[FileInfo]:
@@ -278,7 +283,7 @@ async def clone_and_walk(github_url: str, repo_id: str) -> list[FileInfo]:
     try:
         owner, repo, branch = _parse_github_url(github_url)
     except ValueError as e:
-        raise ValueError(f"Invalid GitHub URL: {str(e)}")
+        raise ValueError(f"Invalid GitHub URL: {str(e)}") from e
 
     # Prepare clone URL (prefer https for public repos)
     if not github_url.startswith("git@"):
@@ -345,9 +350,11 @@ async def clone_and_walk(github_url: str, repo_id: str) -> list[FileInfo]:
         # Sort alphabetically and enforce 5000 file cap
         file_paths.sort(key=lambda x: x[1])
         if len(file_paths) > MAX_FILES:
-            print(
-                f"Warning: Repository {repo_id} has {len(file_paths)} files. "
-                f"Only ingesting first {MAX_FILES} files alphabetically."
+            logger.warning(
+                "Repository %s has %d files. Only ingesting first %d files alphabetically.",
+                repo_id,
+                len(file_paths),
+                MAX_FILES,
             )
             file_paths = file_paths[:MAX_FILES]
 
@@ -368,6 +375,11 @@ async def clone_and_walk(github_url: str, repo_id: str) -> list[FileInfo]:
 
             except (OSError, IOError):
                 # Skip files that can't be read
+                logger.debug(
+                    "Skipping unreadable file %s in repo %s",
+                    relative_path_str,
+                    repo_id,
+                )
                 continue
 
         return files
@@ -390,5 +402,7 @@ def cleanup_repo(repo_id: str) -> None:
     if target_path.exists():
         try:
             shutil.rmtree(target_path)
-        except OSError as e:
-            print(f"Warning: Failed to clean up repository {repo_id}: {str(e)}")
+        except OSError:
+            logger.warning(
+                "Failed to clean up repository %s", repo_id, exc_info=True
+            )

@@ -5,12 +5,15 @@ Builds call/import graphs from stored edges, computes file importance
 using Personalized PageRank, and enables graph-based retrieval expansion.
 """
 
+import logging
 from collections import deque
 from typing import Optional
 
 import networkx as nx
 import psycopg2
 from psycopg2.extras import execute_values
+
+logger = logging.getLogger(__name__)
 
 
 async def build_graph(
@@ -74,7 +77,8 @@ async def build_graph(
             graph.add_edge(source, target, weight=weight, edge_type=edge_type)
 
     except Exception as e:
-        raise RuntimeError(f"Failed to build graph: {str(e)}")
+        logger.exception("Failed to build graph for repo %s", repo_id)
+        raise RuntimeError(f"Failed to build graph: {str(e)}") from e
     finally:
         cur.close()
 
@@ -131,8 +135,8 @@ def compute_pagerank(
         else:
             return {}
 
-    except Exception as e:
-        print(f"Error computing PageRank: {str(e)}")
+    except Exception:
+        logger.exception("Error computing PageRank")
         return {}
 
 
@@ -191,7 +195,8 @@ async def update_chunk_importance(
 
     except Exception as e:
         db_conn.rollback()
-        raise RuntimeError(f"Failed to update chunk importance: {str(e)}")
+        logger.exception("Failed to update chunk importance for repo %s", repo_id)
+        raise RuntimeError(f"Failed to update chunk importance: {str(e)}") from e
     finally:
         cur.close()
 
@@ -251,8 +256,8 @@ def get_related_files(
                         related.add(neighbor)
                         queue.append((neighbor, current_hop + 1))
 
-    except Exception as e:
-        print(f"Error traversing graph: {str(e)}")
+    except Exception:
+        logger.exception("Error traversing graph")
 
     # Return sorted list, capped at max_results
     return sorted(list(related))[:max_results]
@@ -288,25 +293,31 @@ async def build_and_persist(
     """
     try:
         # Step 1: Build graph
-        print(f"[{repo_id}] Building graph from stored edges...")
+        logger.info("[%s] Building graph from stored edges...", repo_id)
         graph = await build_graph(repo_id, db_conn)
 
         graph_size = len(graph)
         edges_count = graph.number_of_edges()
 
-        print(f"[{repo_id}] Graph built: {graph_size} nodes, {edges_count} edges")
+        logger.info(
+            "[%s] Graph built: %d nodes, %d edges", repo_id, graph_size, edges_count
+        )
 
         # Step 2: Compute PageRank
-        print(f"[{repo_id}] Computing Personalized PageRank...")
+        logger.info("[%s] Computing Personalized PageRank...", repo_id)
         pagerank_scores = compute_pagerank(graph)
 
         # Step 3: Update chunk importance
-        print(f"[{repo_id}] Updating chunk importance scores...")
+        logger.info("[%s] Updating chunk importance scores...", repo_id)
         importance_updated = await update_chunk_importance(
             repo_id, pagerank_scores, db_conn
         )
 
-        print(f"[{repo_id}] Updated {importance_updated} chunks with importance scores")
+        logger.info(
+            "[%s] Updated %d chunks with importance scores",
+            repo_id,
+            importance_updated,
+        )
 
         # Step 4: Log top-10 files
         top_files = sorted(
@@ -315,9 +326,9 @@ async def build_and_persist(
             reverse=True,
         )[:10]
 
-        print(f"[{repo_id}] Top-10 most important files:")
+        logger.info("[%s] Top-10 most important files:", repo_id)
         for i, (file_path, score) in enumerate(top_files, 1):
-            print(f"  {i}. {file_path}: {score:.4f}")
+            logger.info("  %d. %s: %.4f", i, file_path, score)
 
         return {
             "graph_size": graph_size,
@@ -327,8 +338,8 @@ async def build_and_persist(
         }
 
     except Exception as e:
-        print(f"[{repo_id}] Error building and persisting graph: {str(e)}")
-        raise RuntimeError(f"Failed to build and persist graph: {str(e)}")
+        logger.exception("[%s] Error building and persisting graph", repo_id)
+        raise RuntimeError(f"Failed to build and persist graph: {str(e)}") from e
 
 
 class GraphManager:
