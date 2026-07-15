@@ -4,10 +4,13 @@ Authentication module for RepoSage using Supabase JWT.
 Handles JWT verification and user extraction from Bearer tokens.
 """
 
+import logging
 from typing import Optional
 
 from fastapi import HTTPException, Request
 from supabase import Client, create_client
+
+logger = logging.getLogger(__name__)
 
 
 class AuthManager:
@@ -88,25 +91,25 @@ class AuthManager:
 
                 return user_id
 
-            except ExpiredSignatureError:
+            except ExpiredSignatureError as e:
                 raise HTTPException(
                     status_code=401,
                     detail="Token has expired",
-                )
-            except DecodeError:
+                ) from e
+            except DecodeError as e:
                 raise HTTPException(
                     status_code=401,
                     detail="Invalid token format",
-                )
+                ) from e
 
         except HTTPException:
             raise
         except Exception as e:
-            print(f"Auth error: {str(e)}")
+            logger.exception("Auth error while verifying token")
             raise HTTPException(
                 status_code=401,
                 detail="Failed to verify token",
-            )
+            ) from e
 
 
 # Global auth manager instance

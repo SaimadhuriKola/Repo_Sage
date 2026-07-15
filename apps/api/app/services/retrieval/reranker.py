@@ -7,6 +7,7 @@ candidates using cross-encoder models or LLM-as-judge fallback.
 
 import asyncio
 import json
+import logging
 import re
 from typing import Optional
 
@@ -15,6 +16,8 @@ import psycopg2
 from datasketch import MinHash, MinHashLSH
 
 from .hybrid_retriever import HybridRetriever, RetrievedChunk
+
+logger = logging.getLogger(__name__)
 
 try:
     from sentence_transformers import CrossEncoder
@@ -162,8 +165,8 @@ def deduplicate_chunks(
 
         return kept_chunks
 
-    except Exception as e:
-        print(f"Deduplication error: {str(e)}")
+    except Exception:
+        logger.exception("Deduplication error")
         # Return original list on error
         return chunks
 
@@ -189,13 +192,14 @@ class CrossEncoderReranker:
         if HAS_CROSS_ENCODER:
             try:
                 self._cross_encoder = CrossEncoder(model_name)
-                print(f"Loaded cross-encoder model: {model_name}")
-            except Exception as e:
-                print(f"Failed to load cross-encoder: {str(e)}")
-                print("Falling back to LLM-as-judge reranking")
+                logger.info("Loaded cross-encoder model: %s", model_name)
+            except Exception:
+                logger.exception(
+                    "Failed to load cross-encoder; falling back to LLM-as-judge reranking"
+                )
                 self._use_llm_fallback = True
         else:
-            print("sentence-transformers not available, using LLM fallback")
+            logger.info("sentence-transformers not available, using LLM fallback")
             self._use_llm_fallback = True
 
     async def rerank(
@@ -232,8 +236,8 @@ class CrossEncoderReranker:
                 # Use LLM-as-judge for re-ranking
                 return await self._rerank_with_llm(query, chunks, top_k)
 
-        except Exception as e:
-            print(f"Re-ranking error: {str(e)}")
+        except Exception:
+            logger.exception("Re-ranking error")
             # Return chunks sorted by existing retrieval score
             return sorted(chunks, key=lambda x: x.retrieval_score, reverse=True)[:top_k]
 
@@ -313,7 +317,7 @@ class CrossEncoderReranker:
             Top-k re-ranked chunks
         """
         if not HAS_GROQ:
-            print("LangChain Groq not available, returning original ranking")
+            logger.warning("LangChain Groq not available, returning original ranking")
             return sorted(chunks, key=lambda x: x.retrieval_score, reverse=True)[:top_k]
 
         try:
@@ -347,7 +351,7 @@ Only return the JSON array, no other text."""
             # Extract JSON from response
             json_match = re.search(r"\[.*\]", response_text, re.DOTALL)
             if not json_match:
-                print("Failed to parse LLM response")
+                logger.warning("Failed to parse LLM reranking response")
                 return sorted(chunks, key=lambda x: x.retrieval_score, reverse=True)[
                     :top_k
                 ]
@@ -386,8 +390,8 @@ Only return the JSON array, no other text."""
 
             return result
 
-        except Exception as e:
-            print(f"LLM reranking error: {str(e)}")
+        except Exception:
+            logger.exception("LLM reranking error")
             return sorted(chunks, key=lambda x: x.retrieval_score, reverse=True)[:top_k]
 
 
@@ -442,7 +446,7 @@ async def retrieve_and_rerank(
         if not HAS_GENAI:
             raise RuntimeError("google-generativeai is required for query embedding")
 
-        print(f"Embedding query: {query}")
+        logger.info("Embedding query: %s", query)
         loop = asyncio.get_event_loop()
 
         query_embedding = await loop.run_in_executor(
@@ -451,33 +455,34 @@ async def retrieve_and_rerank(
         )
 
         # Step 2: Build retriever and get candidates
-        print("Building retriever and fetching candidates...")
+        logger.info("Building retriever and fetching candidates...")
         retriever = HybridRetriever(repo_id, user_id, db_conn, graph)
         await retriever.build_bm25_index()
 
         candidates = await retriever.retrieve(query, query_embedding, top_k=30)
 
         if not candidates:
-            print("No candidates found")
+            logger.info("No candidates found")
             return []
 
-        print(f"Retrieved {len(candidates)} candidates")
+        logger.info("Retrieved %d candidates", len(candidates))
 
         # Step 3: Deduplicate
-        print("Deduplicating near-identical chunks...")
+        logger.info("Deduplicating near-identical chunks...")
         deduped = deduplicate_chunks(candidates, threshold=0.85)
-        print(f"After deduplication: {len(deduped)} chunks")
+        logger.info("After deduplication: %d chunks", len(deduped))
 
         # Step 4: Re-rank
-        print("Re-ranking with cross-encoder...")
+        logger.info("Re-ranking with cross-encoder...")
         reranker = get_reranker()
         reranked = await reranker.rerank(query, deduped, top_k=top_k)
 
-        print(f"Final results: {len(reranked)} chunks")
+        logger.info("Final results: %d chunks", len(reranked))
         return reranked
 
     except Exception as e:
-        raise RuntimeError(f"Retrieve and rerank failed: {str(e)}")
+        logger.exception("Retrieve and rerank failed")
+        raise RuntimeError(f"Retrieve and rerank failed: {str(e)}") from e
 
 
 def _embed_query(query: str) -> list[float]:
@@ -520,4 +525,5 @@ def _embed_query(query: str) -> list[float]:
             raise RuntimeError("Unexpected embedding response format")
 
     except Exception as e:
-        raise RuntimeError(f"Query embedding failed: {str(e)}")
+        logger.exception("Query embedding failed")
+        raise RuntimeError(f"Query embedding failed: {str(e)}") from e

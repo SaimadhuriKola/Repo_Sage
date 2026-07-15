@@ -7,6 +7,7 @@ with real-time SSE progress streaming.
 
 import asyncio
 import json
+import logging
 import uuid
 from typing import Optional
 
@@ -23,6 +24,8 @@ from ..services.ingestion.repo_walker import (
     clone_and_walk,
 )
 from ..services.ingestion.storage import StorageManager
+
+logger = logging.getLogger(__name__)
 
 
 # Request/Response models
@@ -115,6 +118,7 @@ async def run_ingestion(
         try:
             files = await clone_and_walk(github_url, repo_id)
         except Exception as e:
+            logger.exception("Clone failed for repo %s", repo_id)
             await _update_progress(
                 repo_id,
                 ProgressEvent(
@@ -196,6 +200,7 @@ async def run_ingestion(
         try:
             chunk_embeddings = await embed_chunks(all_chunks, embedding_config)
         except Exception as e:
+            logger.exception("Embedding failed for repo %s", repo_id)
             await _update_progress(
                 repo_id,
                 ProgressEvent(
@@ -267,6 +272,7 @@ async def run_ingestion(
             )
 
         except Exception as e:
+            logger.exception("Storage failed for repo %s", repo_id)
             await _update_progress(
                 repo_id,
                 ProgressEvent(
@@ -294,7 +300,7 @@ async def run_ingestion(
         )
 
     except Exception as e:
-        print(f"Unexpected error during ingestion: {str(e)}")
+        logger.exception("Unexpected error during ingestion for repo %s", repo_id)
         await _update_progress(
             repo_id,
             ProgressEvent(
@@ -350,7 +356,7 @@ async def create_repo(
         raise HTTPException(
             status_code=400,
             detail=f"Invalid GitHub URL: {str(e)}",
-        )
+        ) from e
 
     # Generate repo_id
     repo_id = str(uuid.uuid4())
@@ -467,10 +473,11 @@ async def list_repos(
             for repo in repos
         ]
     except Exception as e:
+        logger.exception("Failed to list repositories")
         raise HTTPException(
             status_code=500,
             detail=f"Failed to list repositories: {str(e)}",
-        )
+        ) from e
 
 
 @router.delete("/{repo_id}")
@@ -518,10 +525,11 @@ async def delete_repo(
     except HTTPException:
         raise
     except Exception as e:
+        logger.exception("Failed to delete repository %s", repo_id)
         raise HTTPException(
             status_code=500,
             detail=f"Failed to delete repository: {str(e)}",
-        )
+        ) from e
 
 
 @router.get("/{repo_id}")
@@ -566,7 +574,8 @@ async def get_repo(
     except HTTPException:
         raise
     except Exception as e:
+        logger.exception("Failed to retrieve repository %s", repo_id)
         raise HTTPException(
             status_code=500,
             detail=f"Failed to retrieve repository: {str(e)}",
-        )
+        ) from e

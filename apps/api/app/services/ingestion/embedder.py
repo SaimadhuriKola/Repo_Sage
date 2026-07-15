@@ -5,11 +5,14 @@ Provides semantic embeddings for code chunks with fallback to local models.
 """
 
 import asyncio
+import logging
 from typing import Optional
 
 from pydantic import BaseModel
 
 from .ast_chunker import Chunk
+
+logger = logging.getLogger(__name__)
 
 try:
     import google.generativeai as genai
@@ -106,13 +109,16 @@ async def _get_gemini_embeddings(
         except Exception as e:
             if attempt < max_attempts - 1:
                 delay = base_delay ** (attempt + 1)
-                print(
-                    f"Gemini API error on attempt {attempt + 1}, retrying in {delay}s: {str(e)}"
+                logger.warning(
+                    "Gemini API error on attempt %d, retrying in %ss: %s",
+                    attempt + 1,
+                    delay,
+                    str(e),
                 )
                 await asyncio.sleep(delay)
             else:
-                print(
-                    f"Gemini API failed after {max_attempts} attempts: {str(e)}"
+                logger.exception(
+                    "Gemini API failed after %d attempts", max_attempts
                 )
                 return None
 
@@ -151,8 +157,8 @@ async def _get_local_embeddings(texts: list[str]) -> Optional[list[list[float]]]
 
         return embeddings_list
 
-    except Exception as e:
-        print(f"Local embedding failed: {str(e)}")
+    except Exception:
+        logger.exception("Local embedding failed")
         return None
 
 
@@ -240,7 +246,7 @@ async def embed_chunks(
                     uncached_texts, config.gemini_api_key
                 )
                 if new_embeddings is None and config.use_local_fallback:
-                    print("Falling back to local embeddings...")
+                    logger.info("Falling back to local embeddings...")
                     new_embeddings = await _get_local_embeddings(uncached_texts)
             else:
                 if config.use_local_fallback:

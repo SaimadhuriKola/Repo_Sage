@@ -6,6 +6,7 @@ using Reciprocal Rank Fusion for state-of-the-art code retrieval.
 """
 
 import asyncio
+import logging
 import re
 from typing import Optional
 
@@ -13,6 +14,8 @@ import networkx as nx
 import psycopg2
 from pydantic import BaseModel, Field
 from rank_bm25 import BM25Okapi
+
+logger = logging.getLogger(__name__)
 
 
 # Stopwords for tokenization
@@ -118,7 +121,7 @@ class HybridRetriever:
             rows = cur.fetchall()
 
             if not rows:
-                print(f"No chunks found for repo {self.repo_id}")
+                logger.info("No chunks found for repo %s", self.repo_id)
                 self._bm25 = BM25Okapi([])
                 self._chunk_ids = []
                 self._chunk_texts = []
@@ -137,10 +140,11 @@ class HybridRetriever:
             # Build BM25 index
             self._bm25 = BM25Okapi(tokenized_chunks)
 
-            print(f"Built BM25 index with {len(self._chunk_ids)} chunks")
+            logger.info("Built BM25 index with %d chunks", len(self._chunk_ids))
 
         except Exception as e:
-            raise RuntimeError(f"Failed to build BM25 index: {str(e)}")
+            logger.exception("Failed to build BM25 index")
+            raise RuntimeError(f"Failed to build BM25 index: {str(e)}") from e
         finally:
             cur.close()
 
@@ -188,8 +192,8 @@ class HybridRetriever:
             results = cur.fetchall()
             return [(str(chunk_id), float(score)) for chunk_id, score in results]
 
-        except Exception as e:
-            print(f"Dense search error: {str(e)}")
+        except Exception:
+            logger.exception("Dense search error")
             return []
         finally:
             cur.close()
@@ -245,8 +249,8 @@ class HybridRetriever:
 
             return []
 
-        except Exception as e:
-            print(f"BM25 search error: {str(e)}")
+        except Exception:
+            logger.exception("BM25 search error")
             return []
 
     def reciprocal_rank_fusion(
@@ -358,8 +362,8 @@ class HybridRetriever:
             related_chunk_ids = [row[0] for row in cur.fetchall()]
             return related_chunk_ids
 
-        except Exception as e:
-            print(f"Graph expansion error: {str(e)}")
+        except Exception:
+            logger.exception("Graph expansion error")
             return []
         finally:
             cur.close()
@@ -479,7 +483,8 @@ class HybridRetriever:
             return ranked[:top_k]
 
         except Exception as e:
-            raise RuntimeError(f"Retrieval failed: {str(e)}")
+            logger.exception("Retrieval failed")
+            raise RuntimeError(f"Retrieval failed: {str(e)}") from e
 
     async def retrieve_with_context(
         self,
@@ -514,7 +519,7 @@ class HybridRetriever:
             }
 
         except Exception as e:
-            print(f"Error in retrieve_with_context: {str(e)}")
+            logger.exception("Error in retrieve_with_context")
             return {"chunks": [], "metadata": {"error": str(e)}}
 
 

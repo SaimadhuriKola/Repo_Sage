@@ -15,6 +15,7 @@ Time bucket: floor(current_time / 60) for minute-level granularity
 
 import hashlib
 import json
+import logging
 import time
 import uuid
 from typing import Optional
@@ -25,6 +26,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ..core.settings import get_settings
+
+logger = logging.getLogger(__name__)
 
 
 class RateLimitError(Exception):
@@ -125,9 +128,10 @@ class UpstashRateLimiter:
 
             return True, None
 
-        except Exception as e:
-            # On error, allow request (fail open)
-            print(f"Rate limit check error: {e}")
+        except Exception:
+            # On error, allow request (fail open) but log so silent failures
+            # of the rate limiter are still observable.
+            logger.exception("Rate limit check error; failing open")
             return True, None
 
     async def close(self) -> None:
@@ -152,7 +156,7 @@ def init_rate_limiter() -> None:
 
     # Upstash Redis is optional
     if not settings.upstash_redis_url or not settings.upstash_redis_token:
-        print("WARNING: Upstash Redis not configured. Rate limiting disabled.")
+        logger.warning("Upstash Redis not configured. Rate limiting disabled.")
         return
 
     _rate_limiter = UpstashRateLimiter(

@@ -6,6 +6,7 @@ Handles conversations, message history, and real-time token streaming.
 
 import asyncio
 import json
+import logging
 import uuid
 from datetime import datetime
 from typing import AsyncGenerator, Literal, Optional
@@ -22,6 +23,8 @@ from ..core.auth import get_current_user
 from ..core.settings import get_settings
 from ..services.graph import get_graph_manager
 from ..services.ingestion.storage import get_storage_manager
+
+logger = logging.getLogger(__name__)
 
 try:
     from langfuse import Langfuse
@@ -113,11 +116,12 @@ async def create_conversation(
         try:
             storage_manager = get_storage_manager()
             # For now, assume repo exists if we can reach storage
-        except Exception:
+        except Exception as e:
+            logger.exception("Failed to reach storage while verifying repository")
             raise HTTPException(
-                status_code=400,
-                detail="Repository not found",
-            )
+                status_code=503,
+                detail="Storage backend is unavailable",
+            ) from e
 
         # Generate conversation ID
         conversation_id = str(uuid.uuid4())
@@ -150,11 +154,11 @@ async def create_conversation(
     except HTTPException:
         raise
     except Exception as e:
-        print(f"Error creating conversation: {str(e)}")
+        logger.exception("Error creating conversation")
         raise HTTPException(
             status_code=500,
             detail=f"Failed to create conversation: {str(e)}",
-        )
+        ) from e
 
 
 @router.get("/{conversation_id}/stream")
@@ -198,7 +202,10 @@ async def stream_chat(
             )
 
             if not conv_response.data:
-                yield f'event: error\ndata: {{"message": "Conversation not found"}}\n\n'
+                yield (
+                    "event: error\n"
+                    f"data: {json.dumps({'message': 'Conversation not found'})}\n\n"
+                )
                 return
 
             conversation = conv_response.data[0]
@@ -276,7 +283,10 @@ async def stream_chat(
 
                 # Emit agent steps
                 for sub_q in result.get("sub_questions", []):
-                    yield f'event: agent_step\ndata: {json.dumps({{"agent": "planner", "status": "completed"}})}\n\n'
+                    yield (
+                        "event: agent_step\n"
+                        f"data: {json.dumps({'agent': 'planner', 'status': 'completed'})}\n\n"
+                    )
 
                 # Emit done event with final results
                 done_data = {
@@ -307,8 +317,11 @@ async def stream_chat(
                 ).execute()
 
             except Exception as e:
-                print(f"Pipeline error: {str(e)}")
-                yield f'event: error\ndata: {json.dumps({{"message": str(e)}})}\n\n'
+                logger.exception("Pipeline error during chat stream")
+                yield (
+                    "event: error\n"
+                    f"data: {json.dumps({'message': str(e)})}\n\n"
+                )
 
             finally:
                 # Flush Langfuse
@@ -318,8 +331,11 @@ async def stream_chat(
         except HTTPException:
             raise
         except Exception as e:
-            print(f"Stream error: {str(e)}")
-            yield f'event: error\ndata: {json.dumps({{"message": str(e)}})}\n\n'
+            logger.exception("Stream error during chat stream")
+            yield (
+                "event: error\n"
+                f"data: {json.dumps({'message': str(e)})}\n\n"
+            )
 
     return EventSourceResponse(event_generator())
 
@@ -377,6 +393,9 @@ async def get_conversation_messages(
                 try:
                     citations = json.loads(msg["citations"])
                 except json.JSONDecodeError:
+                    logger.warning(
+                        "Failed to parse citations JSON for message %s", msg.get("id")
+                    )
                     citations = None
 
             messages.append(
@@ -397,11 +416,11 @@ async def get_conversation_messages(
     except HTTPException:
         raise
     except Exception as e:
-        print(f"Error retrieving messages: {str(e)}")
+        logger.exception("Error retrieving messages")
         raise HTTPException(
             status_code=500,
             detail=f"Failed to retrieve messages: {str(e)}",
-        )
+        ) from e
 
 
 @router.get("")
@@ -445,11 +464,11 @@ async def list_conversations(
         ]
 
     except Exception as e:
-        print(f"Error listing conversations: {str(e)}")
+        logger.exception("Error listing conversations")
         raise HTTPException(
             status_code=500,
             detail=f"Failed to list conversations: {str(e)}",
-        )
+        ) from e
 
 
 @router.delete("/{conversation_id}")
@@ -502,8 +521,8 @@ async def delete_conversation(
     except HTTPException:
         raise
     except Exception as e:
-        print(f"Error deleting conversation: {str(e)}")
+        logger.exception("Error deleting conversation")
         raise HTTPException(
             status_code=500,
             detail=f"Failed to delete conversation: {str(e)}",
-        )
+        ) from e

@@ -4,6 +4,7 @@ Storage module for RepoSage using Supabase pgvector.
 Stores code chunks, embeddings, and import graphs in PostgreSQL.
 """
 
+import logging
 from typing import Any, Optional
 
 import psycopg2
@@ -11,6 +12,8 @@ from psycopg2.extras import execute_values
 from psycopg2.pool import SimpleConnectionPool
 
 from .ast_chunker import Chunk, ImportEdge
+
+logger = logging.getLogger(__name__)
 
 
 class StorageManager:
@@ -104,7 +107,8 @@ class StorageManager:
 
         except Exception as e:
             conn.rollback()
-            raise RuntimeError(f"Failed to store chunks: {str(e)}")
+            logger.exception("Failed to store chunks")
+            raise RuntimeError(f"Failed to store chunks: {str(e)}") from e
 
         finally:
             if self.connection_pool:
@@ -182,7 +186,8 @@ class StorageManager:
 
         except Exception as e:
             conn.rollback()
-            raise RuntimeError(f"Failed to store graph edges: {str(e)}")
+            logger.exception("Failed to store graph edges")
+            raise RuntimeError(f"Failed to store graph edges: {str(e)}") from e
 
         finally:
             if self.connection_pool:
@@ -250,7 +255,8 @@ class StorageManager:
 
         except Exception as e:
             conn.rollback()
-            raise RuntimeError(f"Failed to update repo status: {str(e)}")
+            logger.exception("Failed to update repo status")
+            raise RuntimeError(f"Failed to update repo status: {str(e)}") from e
 
         finally:
             if self.connection_pool:
@@ -393,7 +399,8 @@ class StorageManager:
 
         except Exception as e:
             conn.rollback()
-            raise RuntimeError(f"Failed to delete repository: {str(e)}")
+            logger.exception("Failed to delete repository")
+            raise RuntimeError(f"Failed to delete repository: {str(e)}") from e
 
         finally:
             if self.connection_pool:
